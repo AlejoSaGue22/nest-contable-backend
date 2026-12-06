@@ -11,6 +11,12 @@ import { UnidadMedida } from 'src/core/catalogs/entities/unidad-medida.entity';
 import { CategoriaArticulo } from 'src/core/catalogs/entities/categorias-articulos-entity';
 import { Impuesto } from 'src/settings/impuestos/entities/impuesto.entity';
 import { tipoCategoria } from 'src/common/constants/categorias-articulos.config';
+import { nextSequentialNumber } from 'src/common/utils/numbering.util';
+
+const ARTICLE_SEARCH_TEXT = `TRANSLATE(LOWER(COALESCE(
+  COALESCE(articulo.nombre, '') || CHR(1) || COALESCE(articulo.codigo, ''),
+  ''
+)), 'áéíóúüñ', 'aeiouun')`;
 
 @Injectable()
 export class ArticulosService {
@@ -56,7 +62,7 @@ export class ArticulosService {
     // Crear artículo con cuentas automáticas
     const articulo = this.articulosRepository.create({
       ...createArticuloDto,
-      isInventariable: createArticuloDto.isInventariable ? createArticuloDto.isInventariable : true,
+      isInventariable: createArticuloDto.isInventariable,
       tipo: categoria.tipo,
       impuestoId: createArticuloDto.impuesto,
       fullNameCategoria: categoria.nombre,
@@ -79,10 +85,14 @@ export class ArticulosService {
     queryBuilder.leftJoinAndSelect('articulo.impuestoRel', 'impuestoRe');
     queryBuilder.leftJoinAndSelect('articulo.categoriaArticulo', 'categoriaArticulo');
 
-    if (venta_compra) {
+    if (venta_compra === 'compra') {
+      queryBuilder.andWhere('categoriaArticulo.codigo != :categoriaActivoFijo', {
+        categoriaActivoFijo: 'activos-fijos',
+      });
+    } else if (venta_compra) {
       const tiposFiltro: Record<string, string[]> = {
-        'costo': ['costo', 'gasto'],
-        'venta': ['venta', 'servicio'],
+        'costo': ['COSTO', 'GASTO'],
+        'venta': ['VENTA', 'SERVICIO'],
       };
 
       const tiposAFiltrar = tiposFiltro[venta_compra];
@@ -94,15 +104,15 @@ export class ArticulosService {
       }
     }
 
-    if (search) {
-      queryBuilder.andWhere('articulo.nombre LIKE :search', {
-        search: `%${search}%`
+    if (search?.trim()) {
+      const normalizedSearch = search.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      queryBuilder.andWhere(`${ARTICLE_SEARCH_TEXT} LIKE :search`, {
+        search: `%${normalizedSearch}%`,
       });
     }
 
-    const page = options.offset || 1;
-    const limit = options.limit || 10;
-    const offset = (page - 1) * limit;
+    const offset = options.offset ?? 0;
+    const limit = options.limit ?? 10;
 
     queryBuilder.take(limit);
     queryBuilder.skip(offset);
@@ -226,16 +236,9 @@ export class ArticulosService {
   }
 
   async generateCodigo(tipo: tipoCategoria): Promise<string> {
-    const lastArticulo = await this.articulosRepository.find({
-      order: { createdAt: 'DESC' },
-      take: 1,
-    });
-
-    const lastNumber = lastArticulo.length > 0 ? (lastArticulo[0]).codigo as any || '0' : 0;
-    const lastNumberSplit = lastNumber != '0' ? parseInt(lastNumber.split('-')[1]) : parseInt(lastNumber);
     const tipoArticulo = tipo === 'VENTA' ? 'V' : tipo === 'COSTO' ? 'C' : tipo === 'GASTO' ? 'G' : 'S';
-
-    return `${tipoArticulo}-${(lastNumberSplit + 1).toString().padStart(6, '0')}`;
+    const numero = await nextSequentialNumber(this.articulosRepository.manager, 'articulo:codigo');
+    return `${tipoArticulo}-${numero.padStart(6, '0')}`;
   }
 
 }

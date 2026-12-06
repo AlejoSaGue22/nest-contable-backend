@@ -1,4 +1,4 @@
-import { AppDataSource } from './data-source';
+import { AppDataSource } from '../data-source';
 import * as bcryptjs from 'bcryptjs';
 
 import { Empresa } from './settings/empresa/entities/empresa.entity';

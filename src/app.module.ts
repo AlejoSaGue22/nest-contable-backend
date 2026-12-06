@@ -45,6 +45,8 @@ import { ComprobantesModule } from './comprobantes/comprobantes.module';
 import { ActivosFijosModule } from './activos-fijos/activos-fijos.module';
 import { EmpresaModule } from './settings/empresa/empresa.module';
 import { InventarioModule } from './inventario/inventario.module';
+import { PrescripcionesModule } from './gestion-operativa/prescripciones/prescripciones.module';
+import { FinanciadorasModule } from './financiadoras/financiadoras.module';
 
 @Module({
   imports: [
@@ -60,7 +62,7 @@ import { InventarioModule } from './inventario/inventario.module';
             database: process.env.DB_DATABASE || 'railway',
           }),
       autoLoadEntities: true,
-      synchronize: true,
+      synchronize: true, // Demo/Staging sincroniza esquema automáticamente
     }),
     ScheduleModule.forRoot(),
     ThrottlerModule.forRoot([
@@ -106,6 +108,8 @@ import { InventarioModule } from './inventario/inventario.module';
     ActivosFijosModule,
     EmpresaModule,
     InventarioModule,
+    PrescripcionesModule,
+    FinanciadorasModule,
   ],
   controllers: [],
 })

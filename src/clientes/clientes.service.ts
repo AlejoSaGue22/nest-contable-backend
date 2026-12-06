@@ -3,11 +3,20 @@ import { CreateClienteDto } from './dto/create-cliente.dto';
 import { UpdateClienteDto } from './dto/update-cliente.dto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Cliente } from './entities/cliente.entity';
-import { Repository } from 'typeorm';
+import { Brackets, Repository } from 'typeorm';
 import { validate as isUUID } from 'uuid';
-import { PaginatioDto } from 'src/common/dtos/pagination.dto';
+import { ClientesFilterDto } from './dto/clientes-filter.dto';
 import { TipoDocumento } from 'src/core/catalogs/entities/tipo-documento.entity';
 import { ParametrizacionContableService } from 'src/settings/parametrizacion-contable/parametrizacion-contable.service';
+
+const CLIENT_SEARCH_TEXT = `TRANSLATE(LOWER(COALESCE(
+  COALESCE(cliente.nombre, '') || ' ' || COALESCE(cliente.apellido, '') || CHR(1) ||
+  COALESCE(cliente.razonSocial, '') || CHR(1) ||
+  COALESCE(cliente.numeroDocumento, '') || CHR(1) ||
+  COALESCE(cliente.dv, '') || CHR(1) ||
+  REGEXP_REPLACE(COALESCE(cliente.numeroDocumento, ''), '[^0-9]', '', 'g'),
+  ''
+)), 'áéíóúüñ', 'aeiouun')`;
 
 @Injectable()
 export class ClientesService {
@@ -21,6 +30,19 @@ export class ClientesService {
 
   async create(createClienteDto: CreateClienteDto) {
     let { cuentaContableId, ...rest } = createClienteDto;
+
+    if (createClienteDto.numeroDocumento) {
+      const cliente = await this.clientesRepository.findOne({
+        where: {
+          numeroDocumento: createClienteDto.numeroDocumento,
+          isActive: true
+        }
+      });
+      if (cliente) {
+        throw new BadRequestException('El numero de documento ya se encuentra registrado');
+      }
+    }
+
     if (!cuentaContableId || cuentaContableId.trim() === '') {
       const config = await this.parametrizacionService.getConfiguracion();
       cuentaContableId = config?.cuentaCobrarClientesId || undefined;
@@ -34,27 +56,41 @@ export class ClientesService {
     return this.findOne(saved.id);
   }
 
-  async findAll(paginationDto: PaginatioDto) {
-
-    const page = paginationDto.offset || 1;
-    const limit = paginationDto.limit || 10;
-    const offset = (page - 1) * limit;
-    const { search } = paginationDto;
-
+  async findAll(paginationDto: ClientesFilterDto) {
+    const offset = paginationDto.offset ?? 0;
+    const limit = paginationDto.limit ?? 10;
+    const search = paginationDto.search?.trim();
     const queryBuilder = this.clientesRepository.createQueryBuilder('cliente');
 
     if (search) {
-      queryBuilder.andWhere('cliente.nombre LIKE :search', {
-        search: `%${search}%`
-      });
+      const normalizedSearch = search.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      const term = `%${normalizedSearch}%`;
+
+      queryBuilder.andWhere(new Brackets((searchQuery) => {
+        searchQuery
+          .where(`${CLIENT_SEARCH_TEXT} LIKE :term`, { term })
+          .orWhere("TRANSLATE(LOWER(COALESCE(tipoDocumentoRel.abreviatura, '')), 'áéíóúüñ', 'aeiouun') LIKE :term", { term });
+
+        if (/^[\d\s.+()\-]+$/.test(search)) {
+          const digits = search.replace(/\D/g, '');
+          if (digits.length >= 3) {
+            const digitsTerm = `%${digits}%`;
+            searchQuery.orWhere(`${CLIENT_SEARCH_TEXT} LIKE :digitsTerm`, { digitsTerm });
+          }
+        }
+      }));
     }
 
-    queryBuilder.take(limit);
-    queryBuilder.skip(offset);
-    queryBuilder.orderBy('cliente.id', 'DESC');
+    if (paginationDto.estado) {
+      queryBuilder.andWhere('cliente.isActive = :isActive', { isActive: paginationDto.estado === 'ACTIVO' });
+    }
+
     queryBuilder.leftJoinAndSelect('cliente.tipoDocumentoRel', 'tipoDocumentoRel');
     queryBuilder.leftJoinAndSelect('cliente.ciudadRel', 'ciudadRel');
     queryBuilder.leftJoinAndSelect('cliente.cuentaContable', 'cuentaContable');
+    queryBuilder.take(limit);
+    queryBuilder.skip(offset);
+    queryBuilder.orderBy('cliente.id', 'DESC');
 
     const clientes = await queryBuilder.getMany();
     const totalClients = await queryBuilder.getCount();

@@ -5,7 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { CreateFacturasVentaDto } from './dto/create-facturas-venta.dto';
+import { AbonoInicialFacturaDto, CreateFacturasVentaDto } from './dto/create-facturas-venta.dto';
 import { UpdateFacturasVentaDto } from './dto/update-facturas-venta.dto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { FacturasVenta } from './entities/facturas-venta.entity';
@@ -15,7 +15,7 @@ import {
   InvoiceStatus,
   TipoFactura,
 } from './enums/factura-venta.enum';
-import { DataSource, Not, Repository } from 'typeorm';
+import { Brackets, DataSource, EntityManager, Repository } from 'typeorm';
 import { ItemsFacturaVenta } from './entities/items-facturas-venta.entity';
 import { PaymentStatus, MedioPago, AnticipoEstado } from 'src/pagos/enums/pago.enum';
 import { Cliente } from 'src/clientes/entities/cliente.entity';
@@ -36,6 +36,8 @@ import { AnticipoAplicacion, AplicacionEstado } from 'src/pagos/entities/anticip
 import { ParametrizacionContableService } from 'src/settings/parametrizacion-contable/parametrizacion-contable.service';
 import { NotaAjuste } from 'src/notas-ajuste/entities/notas-ajuste.entity';
 import { EstadoNota, TipoNota } from 'src/notas-ajuste/enums/notas-ajuste.enum';
+import { AbonoFacturaBorrador, AbonoBorradorEstado } from 'src/pagos/entities/abono-factura-borrador.entity';
+import { Financiadora } from 'src/financiadoras/entities/financiadora.entity';
 
 @Injectable()
 export class FacturasVentasService {
@@ -59,6 +61,9 @@ export class FacturasVentasService {
 
     @InjectRepository(NotaAjuste)
     private readonly notaAjusteRepository: Repository<NotaAjuste>,
+
+    @InjectRepository(AbonoFacturaBorrador)
+    private readonly abonoBorradorRepository: Repository<AbonoFacturaBorrador>,
 
     private dataSource: DataSource,
 
@@ -87,12 +92,25 @@ export class FacturasVentasService {
         throw new NotFoundException('Cliente no encontrado');
       }
 
-      if (createFacturasVentaDto.fechaVencimiento && createFacturasVentaDto.tipoFactura === TipoFactura.ELECTRONICA) {
-        const fechaVencimiento = new Date(createFacturasVentaDto.fechaVencimiento);
-        if (fechaVencimiento < new Date()) {
+      if (
+        createFacturasVentaDto.fechaVencimiento &&
+        createFacturasVentaDto.tipoFactura === TipoFactura.ELECTRONICA &&
+        !createFacturasVentaDto.saveAsDraft
+      ) {
+        const hoy = new Date();
+        hoy.setHours(0, 0, 0, 0);
+
+        const parts = createFacturasVentaDto.fechaVencimiento.split('-').map(Number);
+        const fechaVenc = parts.length === 3
+          ? new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0)
+          : new Date(createFacturasVentaDto.fechaVencimiento);
+        fechaVenc.setHours(0, 0, 0, 0);
+
+        if (fechaVenc < hoy) {
           throw new BadRequestException('La fecha de vencimiento no puede ser menor a la fecha actual');
         }
       }
+
 
       if (createFacturasVentaDto.metodoPago) {
         const metodoPago = await queryRunner.manager.findOne(MetodoPago, {
@@ -106,21 +124,39 @@ export class FacturasVentasService {
         createFacturasVentaDto.metodoPago = metodoPago.codigo;
       }
 
+      const esFinanciacionExterna = createFacturasVentaDto.formaPago === FormaPago.CREDITO
+        && createFacturasVentaDto.esFinanciacionExterna === true;
+      let financiadoraId: string | null = null;
+      if (esFinanciacionExterna) {
+        if (!createFacturasVentaDto.financiadoraId) {
+          throw new BadRequestException('Seleccione la entidad financiadora de la venta');
+        }
+        const financiadora = await queryRunner.manager.findOne(Financiadora, {
+          where: { id: createFacturasVentaDto.financiadoraId, activo: true },
+        });
+        if (!financiadora) {
+          throw new NotFoundException('La financiadora seleccionada no existe o está inactiva');
+        }
+        financiadoraId = financiadora.id;
+      }
+
       const { subtotal, iva, descuento, itemsCalculados } = await this.calcularTotales(queryRunner, createFacturasVentaDto.items);
       const total = MathUtil.sum(MathUtil.sub(subtotal, descuento), iva);
-
-      const numberFactura = await this.generateInvoiceNumber();
-      const prefijo = createFacturasVentaDto.tipoFactura === TipoFactura.ELECTRONICA
-        ? 'FE'
-        : 'FV';
-
-      const { items, ...createDtoRest } = createFacturasVentaDto;
 
       const statusInvoice = createFacturasVentaDto.saveAsDraft === true
         ? InvoiceStatus.DRAFT
         : createFacturasVentaDto.tipoFactura === TipoFactura.ELECTRONICA
           ? InvoiceStatus.DRAFT
           : InvoiceStatus.ISSUED;
+      const numberFactura = statusInvoice === InvoiceStatus.DRAFT
+        ? ''
+        : await this.generateInvoiceNumber(queryRunner.manager);
+      const prefijo = createFacturasVentaDto.tipoFactura === TipoFactura.ELECTRONICA
+        ? 'FE'
+        : 'FV';
+
+      const { items, abonosIniciales, ...createDtoRest } = createFacturasVentaDto;
+
       // ⭐ Determinar estado de pago según si es borrador o no y considerando anticipos
       let paymentStatus: PaymentStatus;
       let saldoPendiente: number;
@@ -156,6 +192,8 @@ export class FacturasVentasService {
       const facturaVenta = queryRunner.manager.create(FacturasVenta, {
         ...createDtoRest,
         fechaVencimiento: createFacturasVentaDto.fechaVencimiento || null,
+        esFinanciacionExterna,
+        financiadoraId,
         metodoPago: createFacturasVentaDto.metodoPago || null,
         cuentaBancariaId: createFacturasVentaDto.cuentaBancariaId || null,
         vendedor: createFacturasVentaDto.vendedor || null,
@@ -181,18 +219,26 @@ export class FacturasVentasService {
         queryRunner.manager.create(ItemsFacturaVenta, {
           ...item,
           facturaId: savedInvoice.id,
+          description: item.description || '',
         }),
       );
       await queryRunner.manager.save(ItemsFacturaVenta, itemsToSave);
 
-      // BLOQUEO de inventario: sin stock no se emite (rollback total, nada a medias).
-      if (statusInvoice !== InvoiceStatus.DRAFT) {
-        await this.inventarioService.validarDisponibilidad(
+      if (statusInvoice === InvoiceStatus.DRAFT) {
+        await this.guardarAbonosBorrador(
           queryRunner.manager,
-          itemsToSave.map((it: any) => ({ articuloId: it.articuloId, cantidad: Number(it.quantity) })),
-          `venta ${savedInvoice.comprobante_completo || 'nueva'}`,
+          savedInvoice.id,
+          createFacturasVentaDto.abonosIniciales ?? [],
+          createFacturasVentaDto.fecha,
+          userId,
         );
       }
+
+      this.validarAbonosIniciales(
+        createFacturasVentaDto,
+        total,
+        Math.max(0, total - montoAnticiposTotal),
+      );
 
       // ⭐ Procesar aplicaciones de anticipos
       if (createFacturasVentaDto.anticiposAsociados && createFacturasVentaDto.anticiposAsociados.length > 0) {
@@ -303,20 +349,22 @@ export class FacturasVentasService {
           });
         }
 
-        // Kardex best-effort: la venta emitida descuenta stock (nunca bloquea).
-        // Política solo-alertar: los negativos se devuelven como advertencias.
+        // El kardex forma parte de la misma transacción de la factura. Los
+        // saldos negativos son permitidos por política y se devuelven como
+        // advertencia, pero un fallo técnico del kardex sí debe abortar toda
+        // la operación para no dejar factura/asiento sin movimiento de stock.
         if (statusInvoice !== InvoiceStatus.DRAFT) {
-          await this.inventarioService.registrarSalidasVenta(
+          const kardex = await this.inventarioService.registrarSalidasVenta(
             queryRunner.manager,
             savedInvoice.id,
             itemsToSave.map((it: any) => ({ articuloId: it.articuloId, cantidad: Number(it.quantity) })),
+            savedInvoice.comprobante_completo,
             userId,
-          ).then((kardex: ResultadoKardex) => {
-            const alertas = InventarioService.alertasNegativo(kardex);
-            if (alertas.length) {
-              advertenciasInventario.push(...alertas);
-            }
-          }).catch((invError) => this.logger.error(`Error kardex venta ${savedInvoice.comprobante_completo}: ${invError.message}`));
+          );
+          const alertas = InventarioService.alertasNegativo(kardex);
+          if (alertas.length) {
+            advertenciasInventario.push(...alertas);
+          }
         }
 
         // Cobro automático si es contado y estándar (dentro de la misma transacción)
@@ -342,6 +390,16 @@ export class FacturasVentasService {
             );
           }
         }
+
+        if (createFacturasVentaDto.formaPago === FormaPago.CREDITO && createFacturasVentaDto.abonosIniciales?.length) {
+          await this.aplicarAbonos(
+            queryRunner,
+            savedInvoice.id,
+            createFacturasVentaDto.abonosIniciales,
+            userId,
+            createFacturasVentaDto.fecha,
+          );
+        }
       }
 
       await queryRunner.commitTransaction();
@@ -354,15 +412,98 @@ export class FacturasVentasService {
     } catch (error) {
       await queryRunner.rollbackTransaction();
       this.logger.error(`Error creando factura: ${error.message}`, error.stack);
-      if (
-        error instanceof NotFoundException ||
-        error instanceof BadRequestException
-      ) {
+      if (error instanceof NotFoundException || error instanceof BadRequestException) {
         throw error;
       }
       throw new InternalServerErrorException('Error al crear la factura');
     } finally {
       await queryRunner.release();
+    }
+  }
+
+  private validarAbonosIniciales(dto: CreateFacturasVentaDto, totalFactura?: number, saldoDisponible?: number): void {
+    const abonos = dto.abonosIniciales ?? [];
+    if (!abonos.length) return;
+
+    if (dto.formaPago !== FormaPago.CREDITO) {
+      throw new BadRequestException('Los abonos iniciales solo están disponibles para facturas a crédito');
+    }
+
+    const totalAbonos = abonos.reduce((sum, abono) => sum + Number(abono.monto), 0);
+    if (totalAbonos <= 0) {
+      throw new BadRequestException('El valor del abono debe ser mayor que cero');
+    }
+    const total = totalFactura ?? Number(dto.total);
+    if (totalAbonos > total + 0.01) {
+      throw new BadRequestException('La suma de los abonos no puede superar el total de la factura');
+    }
+    if (saldoDisponible !== undefined && totalAbonos > saldoDisponible + 0.01) {
+      throw new BadRequestException('La suma de los abonos no puede superar el saldo disponible de la factura');
+    }
+
+    for (const abono of abonos) {
+      if (abono.medioPago !== MedioPago.CAJA && !abono.cuentaBancariaId) {
+        throw new BadRequestException('Debe especificar una cuenta bancaria para los abonos que no sean en efectivo');
+      }
+    }
+  }
+
+  private async guardarAbonosBorrador(
+    manager: any,
+    facturaVentaId: string,
+    abonos: AbonoInicialFacturaDto[],
+    fechaFactura: string,
+    userId: string,
+  ): Promise<void> {
+    for (const abono of abonos) {
+      const registro = manager.create(AbonoFacturaBorrador, {
+        facturaVentaId,
+        monto: Number(abono.monto),
+        fecha: new Date(abono.fecha || fechaFactura),
+        medioPago: abono.medioPago,
+        metodoPagoId: abono.metodoPagoId ?? null,
+        cuentaBancariaId: abono.cuentaBancariaId ?? null,
+        referencia: abono.referencia ?? null,
+        notas: abono.notas ?? null,
+        estado: AbonoBorradorEstado.PENDIENTE,
+        creadoPorId: userId,
+      });
+      await manager.save(AbonoFacturaBorrador, registro);
+    }
+  }
+
+  private async aplicarAbonos(
+    queryRunner: any,
+    facturaVentaId: string,
+    abonos: AbonoInicialFacturaDto[],
+    userId: string,
+    fechaFactura: string,
+  ): Promise<void> {
+    const registros = await queryRunner.manager.find(AbonoFacturaBorrador, {
+      where: { facturaVentaId, estado: AbonoBorradorEstado.PENDIENTE },
+      order: { createdAt: 'ASC' },
+    });
+    const lista = registros.length
+      ? registros
+      : abonos.map((abono) => ({ ...abono, fecha: abono.fecha || fechaFactura }));
+
+    for (const abono of lista) {
+      const cobro = {
+        monto: Number(abono.monto),
+        fecha: new Date(abono.fecha || fechaFactura).toISOString(),
+        medioPago: abono.medioPago,
+        metodoPagoId: abono.metodoPagoId ?? undefined,
+        cuentaBancariaId: abono.cuentaBancariaId ?? undefined,
+        referencia: abono.referencia ?? undefined,
+        notas: abono.notas ?? undefined,
+      };
+      await this.pagosService.registrarCobro(facturaVentaId, cobro, userId, queryRunner);
+
+      if ('id' in abono) {
+        await queryRunner.manager.update(AbonoFacturaBorrador, { id: abono.id }, {
+          estado: AbonoBorradorEstado.APLICADO,
+        });
+      }
     }
   }
 
@@ -379,7 +520,9 @@ export class FacturasVentasService {
         .leftJoinAndSelect('invoice.createdBy', 'createdBy')
         .leftJoinAndSelect('invoice.cuentaBancaria', 'cuentaBancaria')
         .leftJoinAndSelect('invoice.canalVentaRel', 'canalVentaRel')
+        .leftJoinAndSelect('invoice.vendedorRel', 'vendedorRel')
         .leftJoinAndSelect('invoice.metodoPagoRel', 'metodoPagoRel')
+        .leftJoinAndSelect('invoice.financiadora', 'financiadora')
         .where('1=1');
 
       // Filtros
@@ -407,16 +550,27 @@ export class FacturasVentasService {
         });
       }
 
-      if (where.numeroFactura) {
-        queryBuilder.andWhere('invoice.comprobante = :numeroFactura', {
-          numeroFactura: where.numeroFactura,
+      if (where.numeroFactura?.trim()) {
+        queryBuilder.andWhere('invoice.comprobante_completo ILIKE :numeroFactura', {
+          numeroFactura: `%${where.numeroFactura.trim()}%`,
         });
       }
 
-      if (where.clientName) {
+      if (where.clientName?.trim()) {
         queryBuilder.andWhere('client.nombre LIKE :clientName', {
           clientName: `%${where.clientName}%`,
         });
+      }
+
+      if (where.search?.trim()) {
+        const search = `%${where.search.trim()}%`;
+        queryBuilder.andWhere(new Brackets((searchQuery) => {
+          searchQuery
+            .where("COALESCE(invoice.comprobante_completo, '') ILIKE :search", { search })
+            .orWhere("COALESCE(client.razonSocial, '') ILIKE :search", { search })
+            .orWhere("CONCAT_WS(' ', client.nombre, client.apellido) ILIKE :search", { search })
+            .orWhere("COALESCE(client.numeroDocumento, '') ILIKE :search", { search });
+        }));
       }
 
       if (where.startDate && where.endDate) {
@@ -563,12 +717,21 @@ export class FacturasVentasService {
       throw new BadRequestException('La factura debe tener al menos un item');
     }
 
-    if (updateDto.fechaVencimiento) {
-      const fechaVencimiento = new Date(updateDto.fechaVencimiento);
-      if (fechaVencimiento < new Date()) {
+    if (updateDto.fechaVencimiento && !updateDto.saveAsDraft) {
+      const hoy = new Date();
+      hoy.setHours(0, 0, 0, 0);
+
+      const parts = updateDto.fechaVencimiento.split('-').map(Number);
+      const fechaVenc = parts.length === 3
+        ? new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0)
+        : new Date(updateDto.fechaVencimiento);
+      fechaVenc.setHours(0, 0, 0, 0);
+
+      if (fechaVenc < hoy) {
         throw new BadRequestException('La fecha de vencimiento no puede ser menor a la fecha actual');
       }
     }
+
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -587,6 +750,31 @@ export class FacturasVentasService {
       if (!invoice.puedeEditarse()) {
         throw new BadRequestException(`No se pueden modificar facturas en estado ${invoice.obtenerEstadoLegible()}`);
       }
+
+      const formaPagoActualizada = updateDto.formaPago ?? invoice.formaPago;
+      let esFinanciacionExterna = updateDto.esFinanciacionExterna ?? invoice.esFinanciacionExterna ?? false;
+      let financiadoraId: string | null = updateDto.financiadoraId !== undefined
+        ? updateDto.financiadoraId ?? null
+        : invoice.financiadoraId ?? null;
+      if (formaPagoActualizada !== FormaPago.CREDITO) {
+        esFinanciacionExterna = false;
+        financiadoraId = null;
+      } else if (esFinanciacionExterna) {
+        if (!financiadoraId) {
+          throw new BadRequestException('Seleccione la entidad financiadora de la venta');
+        }
+        const financiadora = await queryRunner.manager.findOne(Financiadora, {
+          where: { id: financiadoraId, activo: true },
+        });
+        if (!financiadora) {
+          throw new NotFoundException('La financiadora seleccionada no existe o está inactiva');
+        }
+        financiadoraId = financiadora.id;
+      } else {
+        financiadoraId = null;
+      }
+
+      this.validarAbonosIniciales(updateDto as CreateFacturasVentaDto, Number(updateDto.total ?? invoice.total));
 
       let subtotal = invoice.subtotal;
       let iva = invoice.iva;
@@ -620,7 +808,9 @@ export class FacturasVentasService {
         canalVenta: Number(updateDto.canalVenta) || invoice.canalVenta,
         vendedor: updateDto.vendedor || null,
         fecha: updateDto.fecha,
-        formaPago: updateDto.formaPago,
+        formaPago: formaPagoActualizada,
+        esFinanciacionExterna,
+        financiadoraId,
         metodoPago: updateDto.metodoPago || null,
         cuentaBancariaId: updateDto.cuentaBancariaId || null,
         fechaVencimiento: updateDto.fechaVencimiento || null,
@@ -652,6 +842,17 @@ export class FacturasVentasService {
             });
             await queryRunner.manager.save(AnticipoAplicacion, aplicacion);
           }
+        }
+
+        await queryRunner.manager.delete(AbonoFacturaBorrador, { facturaVentaId: id });
+        if (updateDto.formaPago === FormaPago.CREDITO && updateDto.abonosIniciales?.length) {
+          await this.guardarAbonosBorrador(
+            queryRunner.manager,
+            id,
+            updateDto.abonosIniciales,
+            updateDto.fecha || invoice.fecha.toISOString(),
+            invoice.createdById,
+          );
         }
       }
 
@@ -695,9 +896,11 @@ export class FacturasVentasService {
           'items.impuestoRel',
           'metodoPagoRel',
           'canalVentaRel',
+          'vendedorRel',
           'createdBy',
           'cuentaBancaria',
           'cuentaBancaria.banco',
+          'financiadora',
         ],
       });
 
@@ -705,6 +908,11 @@ export class FacturasVentasService {
         throw new NotFoundException(`Factura con ID ${id} no encontrada`);
       }
 
+      const abonosPendientes = await this.abonoBorradorRepository.find({
+        where: { facturaVentaId: id, estado: AbonoBorradorEstado.PENDIENTE },
+        order: { createdAt: 'ASC' },
+      });
+      (invoice as any).abonosInicialesPendientes = abonosPendientes;
       return invoice;
     } catch (error) {
       if (error instanceof NotFoundException) {
@@ -746,7 +954,7 @@ export class FacturasVentasService {
       throw new BadRequestException(`No se puede emitir una factura en estado ${factura.obtenerEstadoLegible()}`);
     }
     this.logger.log(`Emitiendo factura electrónica: ${factura.comprobante_completo}`);
-    const numberFactura = await this.generateInvoiceNumber();
+    const numberFactura = await this.generateInvoiceNumber(this.dataSource.manager);
 
     try {
       // 1. Cambiar estado a "enviando a DIAN"
@@ -760,17 +968,6 @@ export class FacturasVentasService {
           intentosEnvio: (factura.intentosEnvio ?? 0) + 1,
         },
       );
-      // BLOQUEO de inventario ANTES de enviar a DIAN: sin stock no se emite
-      // (una FE aceptada por DIAN ya no se puede frenar, así que se valida aquí).
-      const itemsEmitir = await this.dataSource.manager.find(ItemsFacturaVenta, {
-        where: { facturaId: id },
-      });
-      await this.inventarioService.validarDisponibilidad(
-        this.dataSource.manager,
-        itemsEmitir.map((it) => ({ articuloId: it.articuloId, cantidad: Number(it.quantity) })),
-        `venta ${factura.comprobante_completo}`,
-      );
-
       // 2. ✅ ENVIAR A FACTUS/DIAN (REAL)
       this.logger.log('📤 Enviando factura a Factus...');
       const respuesta = await this.factusService.crearYValidarFactura(factura, numberFactura);
@@ -945,6 +1142,31 @@ export class FacturasVentasService {
             this.logger.error(`Error en cobro automático para factura electrónica: ${cobroError.message}`);
           }
         }
+
+        // Los abonos capturados mientras la FE estaba en borrador solo se
+        // convierten en cobros después de la aceptación de DIAN.
+        if (factura.formaPago === FormaPago.CREDITO) {
+          const qrAbonos = this.dataSource.createQueryRunner();
+          await qrAbonos.connect();
+          await qrAbonos.startTransaction();
+          try {
+            await this.aplicarAbonos(
+              qrAbonos,
+              factura.id,
+              [],
+              userId,
+              factura.fecha ? new Date(factura.fecha).toISOString() : new Date().toISOString(),
+            );
+            await qrAbonos.commitTransaction();
+          } catch (abonoError) {
+            await qrAbonos.rollbackTransaction();
+            // La factura ya fue aceptada por DIAN; conservar los abonos
+            // pendientes permite reintentarlos sin perder la intención.
+            this.logger.error(`Abonos pendientes de FE ${factura.comprobante_completo}: ${abonoError.message}`);
+          } finally {
+            await qrAbonos.release();
+          }
+        }
         // Kardex best-effort: la FE aceptada descuenta stock (nunca bloquea).
         try {
           const itemsVenta = await this.dataSource.manager.find(ItemsFacturaVenta, {
@@ -955,6 +1177,7 @@ export class FacturasVentasService {
             this.dataSource.manager,
             id,
             itemsVenta.map((it) => ({ articuloId: it.articuloId, cantidad: Number(it.quantity) })),
+            facturaParaAsiento.comprobante_completo,
             userId,
           );
           advertenciasKardexFE = InventarioService.alertasNegativo(kardex);
@@ -1042,14 +1265,7 @@ export class FacturasVentasService {
         throw new BadRequestException(`No se puede emitir una factura en estado ${factura.obtenerEstadoLegible()}`);
       }
 
-      // BLOQUEO de inventario en la misma tx: sin stock no se emite (rollback total).
-      await this.inventarioService.validarDisponibilidad(
-        queryRunner.manager,
-        (factura.items ?? []).map((it: any) => ({ articuloId: it.articuloId, cantidad: Number(it.quantity) })),
-        `venta ${factura.comprobante_completo || 'estándar'}`,
-      );
-
-      const numberFactura = await this.generateInvoiceNumber();
+      const numberFactura = await this.generateInvoiceNumber(queryRunner.manager);
       const prefijo = 'FV';
 
       // 1. Obtener y procesar los anticipos en borrador
@@ -1170,6 +1386,18 @@ export class FacturasVentasService {
         );
       }
 
+      // Los abonos capturados en el borrador se convierten en cobros reales
+      // únicamente después de emitir la factura estándar.
+      if (factura.formaPago === FormaPago.CREDITO) {
+        await this.aplicarAbonos(
+          queryRunner,
+          factura.id,
+          [],
+          userId,
+          factura.fecha ? new Date(factura.fecha).toISOString() : new Date().toISOString(),
+        );
+      }
+
       // Cobro automático si es contado (dentro de la misma transacción)
       if (factura.formaPago === FormaPago.CONTADO) {
         const cobroMonto = MathUtil.sub(Number(factura.total), montoAnticiposTotal);
@@ -1210,6 +1438,7 @@ export class FacturasVentasService {
             articuloId: (it as any).articuloId,
             cantidad: Number((it as any).quantity),
           })),
+          factura.comprobante_completo,
           userId,
         );
         advertenciasEstandar = InventarioService.alertasNegativo(kardex);
@@ -1225,34 +1454,20 @@ export class FacturasVentasService {
 
     } catch (error) {
       await queryRunner.rollbackTransaction();
-      this.logger.error(
-        `Error emitiendo factura estándar: ${error.message}`,
-        error.stack,
-      );
+      this.logger.error(`Error emitiendo factura estándar: ${error.message}`, error.stack);
       if (error instanceof NotFoundException || error instanceof BadRequestException) {
         throw error;
       }
-      throw new InternalServerErrorException(
-        `Error al emitir factura estándar: ${error.message}`,
-      );
+      throw new InternalServerErrorException(`Error al emitir factura estándar: ${error.message}`);
     } finally {
       await queryRunner.release();
     }
   }
 
-  async registrarPago(
-    id: string,
-    metodoPago: string,
-    userId: string,
-  ): Promise<FacturasVenta> {
+  async registrarPago(id: string, metodoPago: string, userId: string): Promise<FacturasVenta> {
     const factura = await this.findOne(id);
-    if (
-      !factura.estaAceptada() &&
-      factura.tipoFactura === TipoFactura.ELECTRONICA
-    ) {
-      throw new BadRequestException(
-        'Solo se puede registrar pago de facturas aceptadas por DIAN',
-      );
+    if (!factura.estaAceptada() && factura.tipoFactura === TipoFactura.ELECTRONICA) {
+      throw new BadRequestException('Solo se puede registrar pago de facturas aceptadas por DIAN');
     }
 
     // ✅ FIX: update() selectivo — no toca campos financieros
@@ -1265,13 +1480,8 @@ export class FacturasVentasService {
 
     // Generar asiento contable de pago (Cartera)
     try {
-      await this.asientosContablesService.generarAsientoPagoFacturaVenta(
-        updatedInvoice,
-        userId,
-      );
-      this.logger.log(
-        `Asiento de pago generado para factura ${updatedInvoice.comprobante_completo}`,
-      );
+      await this.asientosContablesService.generarAsientoPagoFacturaVenta(updatedInvoice, userId);
+      this.logger.log(`Asiento de pago generado para factura ${updatedInvoice.comprobante_completo}`);
     } catch (error) {
       this.logger.error(`Error generando asiento de pago: ${error.message}`);
     }
@@ -1346,16 +1556,10 @@ export class FacturasVentasService {
       await queryRunner.commitTransaction();
 
       const updatedInvoice = await this.findOne(id);
-
       // Generar asiento contable de anulación y de reversión de cruces de anticipo
       try {
-        await this.asientosContablesService.generarAsientoAnulacionFacturaVenta(
-          updatedInvoice,
-          userId,
-        );
-        this.logger.log(
-          `Asiento de anulación generado para factura ${updatedInvoice.comprobante_completo}`,
-        );
+        await this.asientosContablesService.generarAsientoAnulacionFacturaVenta(updatedInvoice, userId);
+        this.logger.log(`Asiento de anulación generado para factura ${updatedInvoice.comprobante_completo}`);
 
         // Anular los asientos contables de cruce asociados
         if (aplicaciones.length > 0) {
@@ -1559,17 +1763,15 @@ export class FacturasVentasService {
     };
   }
 
-  private async generateInvoiceNumber(): Promise<string> {
-    const lastInvoice = await this.facturaVentaRepository.findOne({
-      where: {
-        comprobante: Not(''),
-      },
-      order: { createdAt: 'DESC' },
-    });
-
-    const lastNumber = lastInvoice ? parseInt(lastInvoice.comprobante, 10) : 0;
-    const nextNumber = isNaN(lastNumber) ? 0 : lastNumber;
-    return (nextNumber + 1).toString().padStart(8, '0');
+  private async generateInvoiceNumber(manager: EntityManager): Promise<string> {
+    const [row] = await manager.query(
+      `SELECT nextval('"facturas_venta_comprobante_seq"') AS "number"`,
+    );
+    const nextNumber = String(row?.number ?? '');
+    if (!/^[1-9]\d*$/.test(nextNumber)) {
+      throw new InternalServerErrorException('No fue posible reservar un número de comprobante');
+    }
+    return nextNumber.padStart(8, '0');
   }
 
   async reintentarAsiento(id: string, userId: string): Promise<FacturasVenta> {
