@@ -44,7 +44,7 @@ export class AsientoContable {
   empresaId: string;
 
   @Column()
-  numero: string;
+  numero: number;
 
   @Column({ type: 'date' })
   fecha: Date;

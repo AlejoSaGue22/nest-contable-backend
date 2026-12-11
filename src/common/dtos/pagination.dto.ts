@@ -21,4 +21,8 @@ export class PaginatioDto {
     @IsOptional()
     search?: string;
 
+    @IsOptional()
+    @IsString()
+    isActive?: string;
+
 }

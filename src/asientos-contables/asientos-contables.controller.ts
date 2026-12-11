@@ -21,7 +21,7 @@ export class AsientosContablesController {
   constructor(
     private readonly asientosContablesService: AsientosContablesService,
     private readonly contabilizacionEngine: ContabilizacionEngine,
-  ) {}
+  ) { }
 
   @Post()
   create(@Body() createAsientosContableDto: CreateAsientosContableDto) {

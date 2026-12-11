@@ -3188,8 +3188,8 @@ export class AsientosContablesService {
     return asientoReverso;
   }
 
-  private async generarNumeroAsiento(queryRunner: QueryRunner): Promise<string> {
+  private async generarNumeroAsiento(queryRunner: QueryRunner): Promise<number> {
     const numero = await nextSequentialNumber(queryRunner.manager, 'asiento');
-    return numero.padStart(8, '0');
+    return numero ? parseInt(numero) : 0;
   }
 }

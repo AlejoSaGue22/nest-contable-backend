@@ -56,7 +56,8 @@ export class ActivosFijosService {
   async findAll(query: any = {}): Promise<{ items: ActivoFijo[], meta: any }> {
     const { page = 1, limit = 10, estado, tipo, busqueda } = query;
     const pageNum = Number(page) || 1;
-    const limitNum = Number(limit) || 10;
+    const requestedLimit = Number(limit) || 10;
+    const limitNum = [10, 25, 50, 100].includes(requestedLimit) ? requestedLimit : 10;
     const skip = (pageNum - 1) * limitNum;
 
     const qb = this.activoRepository.createQueryBuilder('activo');

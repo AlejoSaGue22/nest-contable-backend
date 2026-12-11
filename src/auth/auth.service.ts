@@ -35,11 +35,11 @@ export class AuthService {
       throw new BadRequestException('Usuario inactivo');
     }
 
-    // const isPasswordValid = await bcryptjs.compare(password, user.password);
+    const isPasswordValid = await bcryptjs.compare(password, user.password);
 
-    // if (!isPasswordValid) {
-    //   throw new BadRequestException('Credenciales incorrectas');
-    // }
+    if (!isPasswordValid) {
+      throw new BadRequestException('Credenciales incorrectas');
+    }
 
     return user;
   }

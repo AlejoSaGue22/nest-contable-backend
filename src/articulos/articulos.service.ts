@@ -10,6 +10,9 @@ import { CuentaContable } from 'src/cuentas/entities/cuenta.entity';
 import { UnidadMedida } from 'src/core/catalogs/entities/unidad-medida.entity';
 import { CategoriaArticulo } from 'src/core/catalogs/entities/categorias-articulos-entity';
 import { Impuesto } from 'src/settings/impuestos/entities/impuesto.entity';
+import { ItemsFacturaVenta } from 'src/facturas-ventas/entities/items-facturas-venta.entity';
+import { FacturaCompraDetalle } from 'src/facturas-compras/entities/factura-compra-detalle.entity';
+import { DocumentoSoporteDetalle } from 'src/documentos-soportes/entities/documento-soporte-detalle.entity';
 import { tipoCategoria } from 'src/common/constants/categorias-articulos.config';
 import { nextSequentialNumber } from 'src/common/utils/numbering.util';
 
@@ -34,7 +37,16 @@ export class ArticulosService {
     private readonly categoriasRepository: Repository<CategoriaArticulo>,
 
     @InjectRepository(Impuesto)
-    private readonly impuestosRepository: Repository<Impuesto>
+    private readonly impuestosRepository: Repository<Impuesto>,
+
+    @InjectRepository(ItemsFacturaVenta)
+    private readonly itemsFacturaVentaRepository: Repository<ItemsFacturaVenta>,
+
+    @InjectRepository(FacturaCompraDetalle)
+    private readonly facturaCompraDetalleRepository: Repository<FacturaCompraDetalle>,
+
+    @InjectRepository(DocumentoSoporteDetalle)
+    private readonly documentoSoporteDetalleRepository: Repository<DocumentoSoporteDetalle>
   ) { }
 
   async createConCuentas(createArticuloDto: CreateArticuloDto, userId: string) {
@@ -111,8 +123,15 @@ export class ArticulosService {
       });
     }
 
-    const offset = options.offset ?? 0;
-    const limit = options.limit ?? 10;
+    if (options.isActive === 'true' || options.isActive === 'false') {
+      queryBuilder.andWhere('articulo.isActive = :isActive', {
+        isActive: options.isActive === 'true',
+      });
+    }
+
+    const offset = Math.max(0, Number(options.offset) || 0);
+    const requestedLimit = Number(options.limit) || 10;
+    const limit = [10, 25, 50, 100, 500, 1000].includes(requestedLimit) ? requestedLimit : 10;
 
     queryBuilder.take(limit);
     queryBuilder.skip(offset);
@@ -229,8 +248,43 @@ export class ArticulosService {
     return await this.articulosRepository.save(updatedArticulo);
   }
 
+  async toggleStatus(id: string) {
+    const articulo = await this.findOne(id);
+    articulo.isActive = !articulo.isActive;
+    return await this.articulosRepository.save(articulo);
+  }
+
   async remove(id: string) {
     await this.findOne(id);
+
+    const [enFacturaVenta, enFacturaCompra, enDocumentoSoporte] = await Promise.all([
+      this.itemsFacturaVentaRepository
+        .createQueryBuilder('item')
+        .innerJoin('item.factura', 'factura')
+        .where('item.articuloId = :articuloId', { articuloId: id })
+        .getExists(),
+      this.facturaCompraDetalleRepository
+        .createQueryBuilder('detalle')
+        .innerJoin('detalle.facturaCompra', 'facturaCompra')
+        .where('detalle.articuloId = :articuloId', { articuloId: id })
+        .getExists(),
+      this.documentoSoporteDetalleRepository
+        .createQueryBuilder('detalle')
+        .innerJoin('detalle.documentoSoporte', 'documentoSoporte')
+        .where('detalle.articuloId = :articuloId', { articuloId: id })
+        .getExists(),
+    ]);
+
+    const documentosAsociados: string[] = [];
+    if (enFacturaVenta) documentosAsociados.push('facturas de venta');
+    if (enFacturaCompra) documentosAsociados.push('facturas de compra');
+    if (enDocumentoSoporte) documentosAsociados.push('documentos soporte');
+
+    if (documentosAsociados.length > 0) {
+      throw new BadRequestException(
+        `No se puede eliminar el artículo porque está asociado a ${documentosAsociados.join(', ')}.`,
+      );
+    }
 
     return await this.articulosRepository.softDelete({ id });
   }

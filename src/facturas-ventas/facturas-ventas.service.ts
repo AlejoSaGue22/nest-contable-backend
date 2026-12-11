@@ -38,6 +38,7 @@ import { NotaAjuste } from 'src/notas-ajuste/entities/notas-ajuste.entity';
 import { EstadoNota, TipoNota } from 'src/notas-ajuste/enums/notas-ajuste.enum';
 import { AbonoFacturaBorrador, AbonoBorradorEstado } from 'src/pagos/entities/abono-factura-borrador.entity';
 import { Financiadora } from 'src/financiadoras/entities/financiadora.entity';
+import { DateUtil } from 'src/common/utils/date.util';
 
 @Injectable()
 export class FacturasVentasService {
@@ -77,6 +78,11 @@ export class FacturasVentasService {
   ) { }
 
   async create(createFacturasVentaDto: CreateFacturasVentaDto, userId: string): Promise<FacturasVenta> {
+    const fecha = DateUtil.normalizeDateOnly(createFacturasVentaDto.fecha, 'fecha');
+    const fechaVencimiento = DateUtil.normalizeOptionalDateOnly(
+      createFacturasVentaDto.fechaVencimiento,
+      'fechaVencimiento',
+    );
     // Política solo-alertar: negativos del kardex como advertencias (nunca bloquea).
     let advertenciasInventario: AdvertenciaInventario[] = [];
     const queryRunner = this.dataSource.createQueryRunner();
@@ -93,17 +99,17 @@ export class FacturasVentasService {
       }
 
       if (
-        createFacturasVentaDto.fechaVencimiento &&
+        fechaVencimiento &&
         createFacturasVentaDto.tipoFactura === TipoFactura.ELECTRONICA &&
         !createFacturasVentaDto.saveAsDraft
       ) {
         const hoy = new Date();
         hoy.setHours(0, 0, 0, 0);
 
-        const parts = createFacturasVentaDto.fechaVencimiento.split('-').map(Number);
+        const parts = fechaVencimiento.split('-').map(Number);
         const fechaVenc = parts.length === 3
           ? new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0)
-          : new Date(createFacturasVentaDto.fechaVencimiento);
+          : DateUtil.parseLocalSafely(fechaVencimiento);
         fechaVenc.setHours(0, 0, 0, 0);
 
         if (fechaVenc < hoy) {
@@ -191,7 +197,8 @@ export class FacturasVentasService {
 
       const facturaVenta = queryRunner.manager.create(FacturasVenta, {
         ...createDtoRest,
-        fechaVencimiento: createFacturasVentaDto.fechaVencimiento || null,
+        fecha,
+        fechaVencimiento,
         esFinanciacionExterna,
         financiadoraId,
         metodoPago: createFacturasVentaDto.metodoPago || null,
@@ -249,7 +256,7 @@ export class FacturasVentasService {
               anticipoId: assoc.anticipoId,
               facturaVentaId: savedInvoice.id,
               montoAplicado: assoc.montoAplicado,
-              fecha: new Date(createFacturasVentaDto.fecha),
+              fecha: DateUtil.parseLocalSafely(fecha),
               estado: AplicacionEstado.BORRADOR,
               creadoPorId: userId
             });
@@ -275,7 +282,7 @@ export class FacturasVentasService {
               anticipoId: assoc.anticipoId,
               facturaVentaId: savedInvoice.id,
               montoAplicado: assoc.montoAplicado,
-              fecha: new Date(createFacturasVentaDto.fecha),
+              fecha: DateUtil.parseLocalSafely(fecha),
               estado: AplicacionEstado.ACTIVO,
               creadoPorId: userId
             });
@@ -379,7 +386,7 @@ export class FacturasVentasService {
               savedInvoice.id,
               {
                 monto: cobroMonto,
-                fecha: createFacturasVentaDto.fecha || new Date().toISOString(),
+                fecha: `${fecha}T12:00:00.000Z`,
                 medioPago,
                 cuentaBancariaId: createFacturasVentaDto.cuentaBancariaId || undefined,
                 referencia: `Cobro automático contado - Factura ${savedInvoice.comprobante_completo}`,
@@ -459,7 +466,9 @@ export class FacturasVentasService {
       const registro = manager.create(AbonoFacturaBorrador, {
         facturaVentaId,
         monto: Number(abono.monto),
-        fecha: new Date(abono.fecha || fechaFactura),
+        fecha: DateUtil.parseLocalSafely(
+          typeof abono.fecha === 'string' ? DateUtil.normalizeDateOnly(abono.fecha, 'fecha del abono') : fechaFactura,
+        ),
         medioPago: abono.medioPago,
         metodoPagoId: abono.metodoPagoId ?? null,
         cuentaBancariaId: abono.cuentaBancariaId ?? null,
@@ -490,7 +499,11 @@ export class FacturasVentasService {
     for (const abono of lista) {
       const cobro = {
         monto: Number(abono.monto),
-        fecha: new Date(abono.fecha || fechaFactura).toISOString(),
+        fecha: typeof abono.fecha === 'string'
+          ? `${DateUtil.normalizeDateOnly(abono.fecha, 'fecha del abono')}T12:00:00.000Z`
+          : abono.fecha instanceof Date
+            ? abono.fecha.toISOString()
+            : `${fechaFactura}T12:00:00.000Z`,
         medioPago: abono.medioPago,
         metodoPagoId: abono.metodoPagoId ?? undefined,
         cuentaBancariaId: abono.cuentaBancariaId ?? undefined,
@@ -510,7 +523,9 @@ export class FacturasVentasService {
   async findAll(options: InvoiceFilterDto): Promise<{ data: FacturasVenta[]; meta: any }> {
     try {
       const { page = 1, limit = 10, ...where } = options;
-      const skip = (page - 1) * limit;
+      const safeLimit = [10, 25, 50, 100].includes(Number(limit)) ? Number(limit) : 10;
+      const safePage = Math.max(1, Number(page) || 1);
+      const skip = (safePage - 1) * safeLimit;
 
       const queryBuilder = this.facturaVentaRepository
         .createQueryBuilder('invoice')
@@ -557,9 +572,14 @@ export class FacturasVentasService {
       }
 
       if (where.clientName?.trim()) {
-        queryBuilder.andWhere('client.nombre LIKE :clientName', {
-          clientName: `%${where.clientName}%`,
-        });
+        const clientName = `%${where.clientName.trim()}%`;
+        queryBuilder.andWhere(new Brackets((clientQuery) => {
+          clientQuery
+            .where("COALESCE(client.razonSocial, '') ILIKE :clientName", { clientName })
+            .orWhere("CONCAT_WS(' ', client.nombre, client.apellido) ILIKE :clientName", { clientName })
+            .orWhere("COALESCE(client.numeroDocumento, '') ILIKE :clientName", { clientName })
+            .orWhere("COALESCE(client.dv, '') ILIKE :clientName", { clientName });
+        }));
       }
 
       if (where.search?.trim()) {
@@ -583,17 +603,17 @@ export class FacturasVentasService {
         );
       }
 
-      queryBuilder.orderBy('invoice.createdAt', 'DESC').skip(skip).take(limit);
+      queryBuilder.orderBy('invoice.createdAt', 'DESC').skip(skip).take(safeLimit);
 
       const [data, total] = await queryBuilder.getManyAndCount();
 
       await this.anexarResumenNotas(data);
 
       const meta = {
-        page,
-        limit,
+        page: safePage,
+        limit: safeLimit,
         total,
-        totalPages: Math.ceil(total / limit),
+        totalPages: Math.ceil(total / safeLimit),
       };
 
       return { data, meta };
@@ -713,18 +733,24 @@ export class FacturasVentasService {
   }
 
   async update(id: string, updateDto: UpdateFacturasVentaDto): Promise<FacturasVenta> {
+    const fecha = updateDto.fecha
+      ? DateUtil.normalizeDateOnly(updateDto.fecha, 'fecha')
+      : undefined;
+    const fechaVencimiento = updateDto.fechaVencimiento !== undefined
+      ? DateUtil.normalizeOptionalDateOnly(updateDto.fechaVencimiento, 'fechaVencimiento')
+      : undefined;
     if (updateDto.items && updateDto.items.length === 0) {
       throw new BadRequestException('La factura debe tener al menos un item');
     }
 
-    if (updateDto.fechaVencimiento && !updateDto.saveAsDraft) {
+    if (fechaVencimiento && !updateDto.saveAsDraft) {
       const hoy = new Date();
       hoy.setHours(0, 0, 0, 0);
 
-      const parts = updateDto.fechaVencimiento.split('-').map(Number);
+      const parts = fechaVencimiento.split('-').map(Number);
       const fechaVenc = parts.length === 3
         ? new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0)
-        : new Date(updateDto.fechaVencimiento);
+        : DateUtil.parseLocalSafely(fechaVencimiento);
       fechaVenc.setHours(0, 0, 0, 0);
 
       if (fechaVenc < hoy) {
@@ -807,13 +833,13 @@ export class FacturasVentasService {
         clientId: updateDto.clientId,
         canalVenta: Number(updateDto.canalVenta) || invoice.canalVenta,
         vendedor: updateDto.vendedor || null,
-        fecha: updateDto.fecha,
+        fecha,
         formaPago: formaPagoActualizada,
         esFinanciacionExterna,
         financiadoraId,
         metodoPago: updateDto.metodoPago || null,
         cuentaBancariaId: updateDto.cuentaBancariaId || null,
-        fechaVencimiento: updateDto.fechaVencimiento || null,
+        fechaVencimiento: fechaVencimiento ?? null,
         tipoFactura: updateDto.tipoFactura,
         subtotal,
         iva,
@@ -836,7 +862,9 @@ export class FacturasVentasService {
               anticipoId: assoc.anticipoId,
               facturaVentaId: id,
               montoAplicado: assoc.montoAplicado,
-              fecha: new Date(updateDto.fecha || invoice.fecha),
+              fecha: fecha
+                ? DateUtil.parseLocalSafely(fecha)
+                : invoice.fecha,
               estado: AplicacionEstado.BORRADOR,
               creadoPorId: invoice.createdById
             });

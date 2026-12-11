@@ -805,7 +805,10 @@ export class NotasAjusteService {
   }> {
     try {
       const { page = 1, limit = 10, ...where } = filtros;
-      const skip = (page - 1) * limit;
+      const safePage = Math.max(1, Number(page) || 1);
+      const requestedLimit = Number(limit) || 10;
+      const safeLimit = [10, 25, 50, 100].includes(requestedLimit) ? requestedLimit : 10;
+      const skip = (safePage - 1) * safeLimit;
 
       const queryBuilder = this.notaRepository
         .createQueryBuilder('nota')
@@ -855,7 +858,7 @@ export class NotasAjusteService {
       queryBuilder
         .orderBy('nota.createdAt', 'DESC')
         .skip(skip)
-        .take(limit);
+         .take(safeLimit);
 
       const [data, total] = await queryBuilder.getManyAndCount();
 

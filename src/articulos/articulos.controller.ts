@@ -21,6 +21,11 @@ export class ArticulosController {
     return this.articulosService.findAll(pagination);
   }
 
+  @Patch(':id/toggle-status')
+  toggleStatus(@Param('id') id: string) {
+    return this.articulosService.toggleStatus(id);
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.articulosService.findOne(id);

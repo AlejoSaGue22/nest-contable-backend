@@ -295,7 +295,10 @@ export class NotasAjusteSoporteService {
 
   async findAll(filtros: any) {
     const { page = 1, limit = 10 } = filtros;
-    const skip = (page - 1) * limit;
+    const safePage = Math.max(1, Number(page) || 1);
+    const requestedLimit = Number(limit) || 10;
+    const safeLimit = [10, 25, 50, 100].includes(requestedLimit) ? requestedLimit : 10;
+    const skip = (safePage - 1) * safeLimit;
 
     const query = this.notaRepository.createQueryBuilder('nota')
       .leftJoinAndSelect('nota.proveedor', 'proveedor')
@@ -321,7 +324,7 @@ export class NotasAjusteSoporteService {
       });
     }
 
-    query.orderBy('nota.createdAt', 'DESC').skip(skip).take(limit);
+    query.orderBy('nota.createdAt', 'DESC').skip(skip).take(safeLimit);
 
     const [data, total] = await query.getManyAndCount();
 

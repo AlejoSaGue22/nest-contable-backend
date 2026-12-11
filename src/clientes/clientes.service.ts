@@ -57,8 +57,9 @@ export class ClientesService {
   }
 
   async findAll(paginationDto: ClientesFilterDto) {
-    const offset = paginationDto.offset ?? 0;
-    const limit = paginationDto.limit ?? 10;
+    const offset = Math.max(0, Number(paginationDto.offset) || 0);
+    const requestedLimit = Number(paginationDto.limit) || 10;
+    const limit = [10, 25, 50, 100].includes(requestedLimit) ? requestedLimit : 10;
     const search = paginationDto.search?.trim();
     const queryBuilder = this.clientesRepository.createQueryBuilder('cliente');
 

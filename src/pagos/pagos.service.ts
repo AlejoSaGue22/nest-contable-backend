@@ -693,12 +693,15 @@ export class PagosService {
     medioPago?: MedioPago;
     clienteId?: string;
     proveedorId?: string;
-    busqueda?: string;
+    numeroComprobante?: string;
+    numeroFactura?: string;
+    terceroNombre?: string;
     page?: number;
     limit?: number;
   }) {
-    const page = filtros.page || 1;
-    const limit = filtros.limit || 20;
+    const page = Math.max(1, Number(filtros.page) || 1);
+    const requestedLimit = Number(filtros.limit) || 10;
+    const limit = [10, 25, 50, 100].includes(requestedLimit) ? requestedLimit : 10;
     const skip = (page - 1) * limit;
 
     const qb = this.pagoRepository
@@ -751,20 +754,23 @@ export class PagosService {
       qb.andWhere('(fc.proveedorId = :proveedorId OR p.proveedorId = :proveedorId)', { proveedorId: filtros.proveedorId });
     }
 
-    if (filtros.busqueda) {
+    if (filtros.numeroComprobante) {
+      qb.andWhere('LOWER(COALESCE(p.numero, \'\')) LIKE LOWER(:numeroComprobante)', {
+        numeroComprobante: `%${filtros.numeroComprobante.trim()}%`,
+      });
+    }
+
+    if (filtros.numeroFactura) {
       qb.andWhere(
-        '(LOWER(COALESCE(client.razonSocial, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(client.nombre, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(p_cliente.razonSocial, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(p_cliente.nombre, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(proveedor.razonSocial, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(proveedor.nombre, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(p_proveedor.razonSocial, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(p_proveedor.nombre, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(fv.comprobante_completo, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(fc.numero, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(p.referencia, \'\')) LIKE :b)',
-        { b: `%${filtros.busqueda.toLowerCase()}%` },
+        '(LOWER(COALESCE(fv.comprobante_completo, \'\')) LIKE LOWER(:numeroFactura) OR LOWER(COALESCE(fc.numero, \'\')) LIKE LOWER(:numeroFactura))',
+        { numeroFactura: `%${filtros.numeroFactura.trim()}%` },
+      );
+    }
+
+    if (filtros.terceroNombre) {
+      qb.andWhere(
+        '(LOWER(COALESCE(client.razonSocial, \'\')) LIKE LOWER(:terceroNombre) OR LOWER(COALESCE(client.nombre, \'\')) LIKE LOWER(:terceroNombre) OR LOWER(COALESCE(client.apellido, \'\')) LIKE LOWER(:terceroNombre) OR LOWER(COALESCE(proveedor.razonSocial, \'\')) LIKE LOWER(:terceroNombre) OR LOWER(COALESCE(proveedor.nombre, \'\')) LIKE LOWER(:terceroNombre) OR LOWER(COALESCE(proveedor.apellido, \'\')) LIKE LOWER(:terceroNombre))',
+        { terceroNombre: `%${filtros.terceroNombre.trim()}%` },
       );
     }
 

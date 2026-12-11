@@ -118,6 +118,10 @@ export class DocumentosSoportesService {
                         throw new NotFoundException(`Artículo ${itemDto.articuloId} no encontrado`);
                     }
 
+                    if (!articulo.isActive) {
+                        throw new BadRequestException(`El artículo ${articulo.nombre} no está activo`);
+                    }
+
                     if (!articulo.categoriaArticulo?.cuentaPrincipal) {
                         throw new BadRequestException(`El artículo ${articulo.nombre} no tiene cuenta contable principal asignada en su categoría`);
                     }
@@ -352,7 +356,10 @@ export class DocumentosSoportesService {
     async findAll(options: DocumentoSoporteFilterDto): Promise<{ data: DocumentoSoporte[], meta: any }> {
         try {
             const { page = 1, limit = 10, ...where } = options;
-            const skip = (page < 1 ? 0 : (page - 1)) * limit;
+            const safePage = Math.max(1, Number(page) || 1);
+            const requestedLimit = Number(limit) || 10;
+            const safeLimit = [10, 25, 50, 100].includes(requestedLimit) ? requestedLimit : 10;
+            const skip = (safePage - 1) * safeLimit;
 
             const queryBuilder = this.documentoRepository
                 .createQueryBuilder('documento')
@@ -399,7 +406,7 @@ export class DocumentosSoportesService {
             queryBuilder
                 .orderBy('documento.createdAt', 'DESC')
                 .skip(skip)
-                .take(limit);
+                .take(safeLimit);
 
             const [data, total] = await queryBuilder.getManyAndCount();
 

@@ -71,6 +71,10 @@ export interface CxpResumen {
 export interface CxFiltros {
   clienteId?: string;
   proveedorId?: string;
+  facturaNumero?: string;
+  terceroNombre?: string;
+  fechaInicio?: string;
+  fechaFin?: string;
   paymentStatus?: PaymentStatus;
   soloVencidas?: boolean;
   page?: number;

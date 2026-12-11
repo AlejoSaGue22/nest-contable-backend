@@ -28,6 +28,7 @@ import { EstadoNotaCompra, TipoNotaCompra } from 'src/notas-ajuste-compras/enums
 import { AdvertenciaInventario, InventarioService, ResultadoKardex } from 'src/inventario/inventario.service';
 import { DocumentoInventario } from 'src/inventario/entities/movimiento-inventario.entity';
 import { nextSequentialNumber } from 'src/common/utils/numbering.util';
+import { DateUtil } from 'src/common/utils/date.util';
 
 
 @Injectable()
@@ -62,6 +63,11 @@ export class FacturasComprasService {
     ) { }
 
     async create(createFacturaCompraDto: CreateFacturaCompraDto, userId: string): Promise<FacturaCompra> {
+        const fecha = DateUtil.normalizeDateOnly(createFacturaCompraDto.fecha, 'fecha');
+        const fechaVencimiento = DateUtil.normalizeOptionalDateOnly(
+            createFacturaCompraDto.fechaVencimiento,
+            'fechaVencimiento',
+        );
         const queryRunner = this.dataSource.createQueryRunner();
         await queryRunner.connect();
         await queryRunner.startTransaction();
@@ -95,6 +101,10 @@ export class FacturasComprasService {
                         throw new NotFoundException(`Artículo ${itemDto.articuloId} no encontrado`);
                     }
 
+                    if (!articulo.isActive) {
+                        throw new BadRequestException(`El artículo ${articulo.nombre} no está activo`);
+                    }
+
                     if (!articulo.categoriaArticulo?.cuentaPrincipal) {
                         throw new BadRequestException(`El artículo ${articulo.nombre} no tiene cuenta contable principal asignada en su categoría`);
                     }
@@ -110,9 +120,9 @@ export class FacturasComprasService {
                     throw new BadRequestException('Cada ítem debe tener un artículo o una cuenta contable');
                 }
 
-                if (createFacturaCompraDto.fechaVencimiento) {
-                    const fechaVencimiento = new Date(createFacturaCompraDto.fechaVencimiento);
-                    if (fechaVencimiento < new Date()) {
+                if (fechaVencimiento) {
+                    const fechaVencimientoDate = DateUtil.parseLocalSafely(fechaVencimiento);
+                    if (fechaVencimientoDate < new Date()) {
                         throw new BadRequestException('La fecha de vencimiento no puede ser menor a la fecha actual');
                     }
                 }
@@ -222,13 +232,13 @@ export class FacturasComprasService {
                 ...dtoRest,
                 numero: numero || null,
                 numeroFacturaProveedor: createFacturaCompraDto.numeroFacturaProveedor,
-                fecha: createFacturaCompraDto.fecha,
+                fecha,
                 proveedorId: proveedor.id,
                 observaciones: createFacturaCompraDto.observaciones,
                 formaPago: createFacturaCompraDto.formaPago,
                 metodoPago: createFacturaCompraDto.metodoPago || null,
                 cuentaBancariaId: createFacturaCompraDto.cuentaBancariaId || null,
-                fechaVencimiento: createFacturaCompraDto.fechaVencimiento?.trim() === '' ? null : createFacturaCompraDto.fechaVencimiento,
+                fechaVencimiento,
                 subtotal,
                 iva: totalIva,
                 descuento,
@@ -260,7 +270,7 @@ export class FacturasComprasService {
                             anticipoId: assoc.anticipoId,
                             facturaCompraId: gastoGuardado.id,
                             montoAplicado: assoc.montoAplicado,
-                            fecha: new Date(createFacturaCompraDto.fecha),
+                            fecha: DateUtil.parseLocalSafely(fecha),
                             estado: AplicacionEstado.BORRADOR,
                             creadoPorId: userId
                         });
@@ -286,7 +296,7 @@ export class FacturasComprasService {
                             anticipoId: assoc.anticipoId,
                             facturaCompraId: gastoGuardado.id,
                             montoAplicado: assoc.montoAplicado,
-                            fecha: new Date(createFacturaCompraDto.fecha),
+                            fecha: DateUtil.parseLocalSafely(fecha),
                             estado: AplicacionEstado.ACTIVO,
                             creadoPorId: userId
                         });
@@ -400,7 +410,7 @@ export class FacturasComprasService {
                             gastoGuardado.id,
                             {
                                 monto: pagoMonto,
-                                fecha: createFacturaCompraDto.fecha || new Date().toISOString(),
+                                fecha: `${fecha}T12:00:00.000Z`,
                                 medioPago,
                                 cuentaBancariaId: createFacturaCompraDto.cuentaBancariaId || undefined,
                                 referencia: `Pago automático contado - Compra ${gastoGuardado.numero}`,
@@ -458,7 +468,9 @@ export class FacturasComprasService {
     async findAll(options: ComprasFilterDto): Promise<{ data: FacturaCompra[], meta: any }> {
         try {
             const { page = 1, limit = 10, ...where } = options;
-            const skip = (page < 1 ? 0 : (page - 1)) * limit;
+            const safeLimit = [10, 25, 50, 100].includes(Number(limit)) ? Number(limit) : 10;
+            const safePage = Math.max(1, Number(page) || 1);
+            const skip = (safePage - 1) * safeLimit;
 
             const queryBuilder = this.facturaCompraRepository
                 .createQueryBuilder('invoice')
@@ -523,17 +535,17 @@ export class FacturasComprasService {
             queryBuilder
                 .orderBy('invoice.createdAt', 'DESC')
                 .skip(skip)
-                .take(limit);
+                .take(safeLimit);
 
             const [data, total] = await queryBuilder.getManyAndCount();
 
             await this.anexarResumenNotas(data);
 
             const meta = {
-                page,
-                limit,
+                page: safePage,
+                limit: safeLimit,
                 total,
-                totalPages: Math.ceil(total / limit),
+                totalPages: Math.ceil(total / safeLimit),
             };
 
             return { data, meta };
@@ -1032,13 +1044,19 @@ export class FacturasComprasService {
     }
 
     async update(id: string, updateFacturaCompraDto: UpdateFacturaCompraDto): Promise<FacturaCompra> {
+        const fecha = updateFacturaCompraDto.fecha
+            ? DateUtil.normalizeDateOnly(updateFacturaCompraDto.fecha, 'fecha')
+            : undefined;
+        const fechaVencimiento = updateFacturaCompraDto.fechaVencimiento !== undefined
+            ? DateUtil.normalizeOptionalDateOnly(updateFacturaCompraDto.fechaVencimiento, 'fechaVencimiento')
+            : undefined;
         if (updateFacturaCompraDto.items && updateFacturaCompraDto.items.length === 0) {
             throw new BadRequestException('La factura debe tener al menos un item');
         }
 
-        if (updateFacturaCompraDto.fechaVencimiento) {
-            const fechaVencimiento = new Date(updateFacturaCompraDto.fechaVencimiento);
-            if (fechaVencimiento < new Date()) {
+        if (fechaVencimiento) {
+            const fechaVencimientoDate = DateUtil.parseLocalSafely(fechaVencimiento);
+            if (fechaVencimientoDate < new Date()) {
                 throw new BadRequestException('La fecha de vencimiento no puede ser menor a la fecha actual');
             }
         }
@@ -1091,11 +1109,11 @@ export class FacturasComprasService {
 
             const updatePayload: any = {
                 proveedorId: updateFacturaCompraDto.proveedorId,
-                fecha: updateFacturaCompraDto.fecha,
+                fecha,
                 formaPago: updateFacturaCompraDto.formaPago,
                 metodoPago: updateFacturaCompraDto.metodoPago || null,
                 cuentaBancariaId: updateFacturaCompraDto.cuentaBancariaId || null,
-                fechaVencimiento: updateFacturaCompraDto.fechaVencimiento?.trim() === '' ? null : updateFacturaCompraDto.fechaVencimiento,
+                fechaVencimiento: fechaVencimiento ?? null,
                 observaciones: updateFacturaCompraDto.observaciones,
                 subtotal,
                 iva: totalIva,
@@ -1117,7 +1135,9 @@ export class FacturasComprasService {
                             anticipoId: assoc.anticipoId,
                             facturaCompraId: id,
                             montoAplicado: assoc.montoAplicado,
-                            fecha: new Date(updateFacturaCompraDto.fecha || factura.fecha),
+                            fecha: fecha
+                                ? DateUtil.parseLocalSafely(fecha)
+                                : factura.fecha,
                             estado: AplicacionEstado.BORRADOR,
                             creadoPorId: factura.createdById
                         });
