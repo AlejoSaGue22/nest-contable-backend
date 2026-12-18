@@ -74,7 +74,7 @@ export class ArticulosService {
     // Crear artículo con cuentas automáticas
     const articulo = this.articulosRepository.create({
       ...createArticuloDto,
-      isInventariable: createArticuloDto.isInventariable,
+      isInventariable: categoria.tipo === 'SERVICIO' ? false : createArticuloDto.isInventariable,
       tipo: categoria.tipo,
       impuestoId: createArticuloDto.impuesto,
       fullNameCategoria: categoria.nombre,
@@ -126,6 +126,12 @@ export class ArticulosService {
     if (options.isActive === 'true' || options.isActive === 'false') {
       queryBuilder.andWhere('articulo.isActive = :isActive', {
         isActive: options.isActive === 'true',
+      });
+    }
+
+    if (options.categoriaArticuloId?.trim()) {
+      queryBuilder.andWhere('categoriaArticulo.id = :categoriaArticuloId', {
+        categoriaArticuloId: options.categoriaArticuloId.trim(),
       });
     }
 
@@ -240,8 +246,8 @@ export class ArticulosService {
       articulo.unidadmedidaRel = unidad;
     }
 
-    if (updateArticuloDto.isInventariable !== undefined) {
-      articulo.isInventariable = updateArticuloDto.isInventariable;
+    if (updateArticuloDto.isInventariable !== undefined || articulo.tipo === 'SERVICIO') {
+      articulo.isInventariable = articulo.tipo === 'SERVICIO' ? false : (updateArticuloDto.isInventariable ?? articulo.isInventariable);
     }
 
     const updatedArticulo = this.articulosRepository.merge(articulo, updateArticuloDto);

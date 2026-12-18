@@ -553,12 +553,6 @@ export class FacturasVentasService {
         });
       }
 
-      if (where.dianStatus) {
-        queryBuilder.andWhere('invoice.dianStatus = :dianStatus', {
-          dianStatus: where.dianStatus,
-        });
-      }
-
       if (where.tipoFactura) {
         queryBuilder.andWhere('invoice.tipoFactura = :tipoFactura', {
           tipoFactura: where.tipoFactura,
@@ -580,6 +574,24 @@ export class FacturasVentasService {
             .orWhere("COALESCE(client.numeroDocumento, '') ILIKE :clientName", { clientName })
             .orWhere("COALESCE(client.dv, '') ILIKE :clientName", { clientName });
         }));
+      }
+
+      if (where.formaPago?.trim()) {
+        queryBuilder.andWhere('invoice.formaPago = :formaPago', {
+          formaPago: where.formaPago.trim(),
+        });
+      }
+
+      if (where.financiadoraId?.trim()) {
+        if (where.financiadoraId === 'EXTERNA') {
+          queryBuilder.andWhere('invoice.esFinanciacionExterna = true');
+        } else if (where.financiadoraId === 'PROPIA') {
+          queryBuilder.andWhere('(invoice.esFinanciacionExterna = false OR invoice.esFinanciacionExterna IS NULL)');
+        } else {
+          queryBuilder.andWhere('invoice.financiadoraId = :financiadoraId', {
+            financiadoraId: where.financiadoraId.trim(),
+          });
+        }
       }
 
       if (where.search?.trim()) {

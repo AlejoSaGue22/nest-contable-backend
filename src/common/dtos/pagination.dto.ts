@@ -25,4 +25,8 @@ export class PaginatioDto {
     @IsString()
     isActive?: string;
 
+    @IsOptional()
+    @IsString()
+    categoriaArticuloId?: string;
+
 }
