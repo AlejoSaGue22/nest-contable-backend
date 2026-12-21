@@ -1259,10 +1259,7 @@ export class PagosService {
       .getMany();
   }
 
-  async registrarCobroMultiple(
-    dto: RegistrarPagoMultipleDto,
-    userId: string,
-  ): Promise<{ pago: Pago; detalles: PagoFacturaDetalle[] }> {
+  async registrarCobroMultiple(dto: RegistrarPagoMultipleDto, userId: string): Promise<{ pago: Pago; detalles: PagoFacturaDetalle[] }> {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();

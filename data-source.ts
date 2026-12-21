@@ -10,6 +10,7 @@ export const AppDataSource = new DataSource(
         url: process.env.DATABASE_URL,
         entities: ['src/**/*.entity.ts', 'src/**/*-entity.ts'],
         migrations: ['src/migrations/*.ts'],
+        migrationsTransactionMode: 'each',
         synchronize: false,
         logging: process.env.TYPEORM_LOGGING === 'true' ? true : ['error', 'warn'],
       }
@@ -22,6 +23,7 @@ export const AppDataSource = new DataSource(
         database: process.env.DB_DATABASE || process.env.PGDATABASE || 'finance_tejo',
         entities: ['src/**/*.entity.ts', 'src/**/*-entity.ts'],
         migrations: ['src/migrations/*.ts'],
+        migrationsTransactionMode: 'each',
         synchronize: false,
         logging: process.env.TYPEORM_LOGGING === 'true' ? true : ['error', 'warn'],
       },

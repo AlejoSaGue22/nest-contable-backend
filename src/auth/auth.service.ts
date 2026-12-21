@@ -60,7 +60,6 @@ export class AuthService {
         fullName: user.fullName,
         role: user.role.name as SystemRole,
         permissions: user.role.permissions.map(p => p.name),
-        // Aditivo: expone empresa actual sin exigirla (tokens viejos siguen válidos).
         empresaId: (user as any).empresaId ?? null,
       };
 
