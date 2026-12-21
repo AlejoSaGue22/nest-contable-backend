@@ -964,7 +964,7 @@ export class FacturasComprasService {
             await queryRunner.manager.update(
                 FacturaCompra,
                 { id },
-                { estado: GastoEstado.ANULADO, paymentStatus: PaymentStatus.CANCELLED },
+                { estado: GastoEstado.ANULADO, paymentStatus: PaymentStatus.CANCELLED, asientoError: null },
             );
 
             await queryRunner.commitTransaction();

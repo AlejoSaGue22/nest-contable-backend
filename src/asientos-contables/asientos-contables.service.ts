@@ -597,26 +597,70 @@ export class AsientosContablesService {
 
   // ══════════════════════════════════════════════════════════════════════════
   //
-  // 6. ANULACIÓN FACTURA DE COMPRA  (reversa exacta del asiento original)
+  // 6. ANULACIÓN FACTURA DE COMPRA Y DOCUMENTO SOPORTE (reversa exacta del asiento original)
   //
-
   // ══════════════════════════════════════════════════════════════════════════
   async generarAsientoAnulacionFacturaCompra(
-    gasto: FacturaCompra | DocumentoSoporte,
+    gasto: FacturaCompra,
     userId: string,
   ): Promise<AsientoContable> {
+    return this.ejecutarAnulacionDocumentoCompra(
+      gasto,
+      {
+        referencia: gasto.numero,
+        tipoOriginal: TipoAsiento.GASTO,
+        tipoAnulacion: TipoAsiento.ANULACION_FACTURA_COMPRA,
+        etiquetaDoc: 'Compra',
+        etiquetaMinuscula: 'compra',
+        motivoComprobante: 'Anulado automáticamente por anulación de factura de compra',
+        logTag: 'ANULACION_COMPRA',
+      },
+      userId,
+    );
+  }
+
+  async generarAsientoAnulacionDocumentoSoporte(
+    documento: DocumentoSoporte,
+    userId: string,
+  ): Promise<AsientoContable> {
+    return this.ejecutarAnulacionDocumentoCompra(
+      documento,
+      {
+        referencia: documento.numero || documento.numeroDian || null,
+        tipoOriginal: TipoAsiento.DOCUMENTO_SOPORTE,
+        tipoAnulacion: TipoAsiento.ANULACION_DOCUMENTO_SOPORTE,
+        etiquetaDoc: 'Documento soporte',
+        etiquetaMinuscula: 'documento soporte',
+        motivoComprobante: 'Anulado automáticamente por anulación de documento soporte',
+        logTag: 'ANULACION_DOCUMENTO_SOPORTE',
+      },
+      userId,
+    );
+  }
+
+  private async ejecutarAnulacionDocumentoCompra(
+    gasto: FacturaCompra | DocumentoSoporte,
+    config: {
+      referencia: string | null;
+      tipoOriginal: TipoAsiento;
+      tipoAnulacion: TipoAsiento;
+      etiquetaDoc: string;
+      etiquetaMinuscula: string;
+      motivoComprobante: string;
+      logTag: string;
+    },
+    userId: string,
+  ): Promise<AsientoContable> {
+    const { referencia, tipoOriginal, tipoAnulacion, etiquetaDoc, etiquetaMinuscula, motivoComprobante, logTag } = config;
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
     try {
       // ── 1. Reversa exacta del asiento original si existe ──────────────────────────
-      if (gasto.numero) {
+      if (referencia) {
         const asientoOriginal = await queryRunner.manager.findOne(AsientoContable, {
-          where: [
-            { referencia: gasto.numero, tipo: TipoAsiento.GASTO },
-            { referencia: gasto.numero, tipo: 'DOCUMENTO_SOPORTE' as any },
-          ],
+          where: { referencia, tipo: tipoOriginal },
           relations: [
             'detalles',
             'detalles.cuenta',
@@ -643,15 +687,15 @@ export class AsientosContablesService {
             baseGravable: d.baseGravable || undefined,
             porcentajeImpuesto: d.porcentajeImpuesto || undefined,
             tipoImpuesto: d.tipoImpuesto || undefined,
-            documentoReferencia: gasto.numero || d.documentoReferencia,
+            documentoReferencia: referencia || d.documentoReferencia,
           }));
 
           const asientoReverso = await this.crearAsiento(
             {
-              tipo: TipoAsiento.ANULACION_FACTURA_COMPRA,
+              tipo: tipoAnulacion,
               fecha: new Date(),
-              referencia: gasto.numero,
-              descripcion: `Asiento ANULACIÓN - Compra ${gasto.numero}`,
+              referencia,
+              descripcion: `Asiento ANULACIÓN - ${etiquetaDoc} ${referencia}`,
               detalles: detallesReverso,
               userId,
             },
@@ -666,12 +710,12 @@ export class AsientosContablesService {
             comprobante.estado = EstadoComprobante.ANULADO;
             comprobante.fechaAnulacion = new Date();
             comprobante.anuladoPorId = userId;
-            comprobante.motivoAnulacion = `Anulado automáticamente por anulación de factura de compra`;
+            comprobante.motivoAnulacion = motivoComprobante;
             await queryRunner.manager.save(ComprobanteContable, comprobante);
           }
 
           await queryRunner.commitTransaction();
-          this.logger.log(`Asiento ANULACION_COMPRA generado (reversa exacta #${asientoOriginal.numero}): ${asientoReverso.numero}`);
+          this.logger.log(`Asiento ${logTag} generado (reversa exacta #${asientoOriginal.numero}): ${asientoReverso.numero}`);
           return asientoReverso;
         }
       }
@@ -766,7 +810,7 @@ export class AsientosContablesService {
         }
       }
 
-      const descDebito = `ANULACIÓN ${codigoCxP === '2335' ? 'gasto por pagar' : 'deuda con proveedor'} - Compra: ${gasto.numero}`;
+      const descDebito = `ANULACIÓN ${codigoCxP === '2335' ? 'gasto por pagar' : 'deuda con proveedor'} - ${etiquetaDoc}: ${referencia}`;
 
       let cuentaDebito: CuentaContable;
       let proveedor: Proveedor | null = gasto.proveedor;
@@ -806,7 +850,7 @@ export class AsientosContablesService {
           cuentaId: cuentaDescuento.id,
           debito: descuento,
           credito: 0,
-          descripcion: 'ANULACIÓN - Descuento obtenido en compra',
+          descripcion: `ANULACIÓN - Descuento obtenido en ${etiquetaMinuscula}`,
           proveedorId: gasto.proveedorId,
         });
       }
@@ -832,17 +876,17 @@ export class AsientosContablesService {
           cuentaId: cuentaId,
           debito: 0,
           credito: valor,
-          descripcion: 'ANULACIÓN - IVA descontable en compra',
+          descripcion: `ANULACIÓN - IVA descontable en ${etiquetaMinuscula}`,
           proveedorId: gasto.proveedorId,
         });
       }
 
       const asiento = await this.crearAsiento(
         {
-          tipo: TipoAsiento.ANULACION_FACTURA_COMPRA,
+          tipo: tipoAnulacion,
           fecha: new Date(),
-          referencia: gasto.numero!,
-          descripcion: `Asiento ANULACIÓN - Compra ${gasto.numero}`,
+          referencia: referencia!,
+          descripcion: `Asiento ANULACIÓN - ${etiquetaDoc} ${referencia}`,
           detalles,
           userId,
         },
@@ -850,13 +894,13 @@ export class AsientosContablesService {
       );
 
       await queryRunner.commitTransaction();
-      this.logger.log(`Asiento ANULACION_COMPRA generado (fallback): ${asiento.numero}`);
+      this.logger.log(`Asiento ${logTag} generado (fallback): ${asiento.numero}`);
       return asiento;
 
     } catch (error) {
       await queryRunner.rollbackTransaction();
-      this.logger.error(`Error asiento anulación compra: ${error.message}`, error.stack);
-      throw new InternalServerErrorException(`Error al generar asiento de anulación de compra: ${error.message}`);
+      this.logger.error(`Error asiento anulación ${etiquetaMinuscula}: ${error.message}`, error.stack);
+      throw new InternalServerErrorException(`Error al generar asiento de anulación de ${etiquetaMinuscula}: ${error.message}`);
 
     } finally {
       await queryRunner.release();
@@ -1762,7 +1806,9 @@ export class AsientosContablesService {
 
         const esCompra = [
           TipoAsiento.GASTO,
+          TipoAsiento.DOCUMENTO_SOPORTE,
           TipoAsiento.ANULACION_FACTURA_COMPRA,
+          TipoAsiento.ANULACION_DOCUMENTO_SOPORTE,
           TipoAsiento.PAGO_PROVEEDOR,
           TipoAsiento.ANULACION_PAGO_PROVEEDOR,
           TipoAsiento.NOTA_CREDITO_COMPRA,

@@ -912,7 +912,7 @@ export class DocumentosSoportesService {
             await queryRunner.manager.update(
                 DocumentoSoporte,
                 { id },
-                { estado: DocumentoSoporteEstado.ANULADO, paymentStatus: PaymentStatus.CANCELLED },
+                { estado: DocumentoSoporteEstado.ANULADO, paymentStatus: PaymentStatus.CANCELLED, asientoError: null },
             );
 
             await queryRunner.commitTransaction();
@@ -920,7 +920,7 @@ export class DocumentosSoportesService {
             const documentoAnulado = await this.findOne(id);
 
             try {
-                await this.asientosContablesService.generarAsientoAnulacionFacturaCompra(documentoAnulado, userId);
+                await this.asientosContablesService.generarAsientoAnulacionDocumentoSoporte(documentoAnulado, userId);
                 this.logger.log(`Asiento de anulación generado para documento soporte ${documentoAnulado.numero}`);
 
                 if (aplicaciones.length > 0) {
