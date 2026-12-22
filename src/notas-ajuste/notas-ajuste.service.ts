@@ -1187,6 +1187,6 @@ export class NotasAjusteService {
 
   private async generateNotaNumber(manager: EntityManager, tipo: TipoNota): Promise<string> {
     const numero = await nextSequentialNumber(manager, `nota-venta:${tipo}`);
-    return numero.padStart(8, '0');
+    return numero;
   }
 }

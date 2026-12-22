@@ -907,7 +907,7 @@ export class FacturasComprasService {
 
     private async generarNumeroGasto(queryRunner: any): Promise<string> {
         const numero = await nextSequentialNumber(queryRunner.manager, 'factura-compra:FC');
-        return `FC-${numero.padStart(6, '0')}`;
+        return `FC-${numero}`;
     }
 
     async anular(id: string, userId: string): Promise<FacturaCompra> {

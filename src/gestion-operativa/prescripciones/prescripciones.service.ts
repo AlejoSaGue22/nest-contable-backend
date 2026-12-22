@@ -250,7 +250,7 @@ export class PrescripcionesService implements OnModuleInit {
     const year = new Date().getFullYear();
     const scope = empresaId?.toLowerCase() ?? 'global';
     const sequence = await nextSequentialNumber(this.repo.manager, `prescripcion:${scope}:${year}`);
-    return `PV-${year}-${sequence.padStart(6, '0')}`;
+    return `PV-${year}-${sequence}`;
   }
 
   private applyCompanyScope(qb: any, alias: string, empresaId: string | null, includeGlobal = false) {

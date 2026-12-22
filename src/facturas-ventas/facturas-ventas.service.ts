@@ -660,15 +660,16 @@ export class FacturasVentasService {
     let countND = 0;
     let countBorrador = 0;
 
+    const esEfectiva = (estado: EstadoNota) => estado === EstadoNota.ACCEPTED || estado === EstadoNota.ISSUED || estado === EstadoNota.ERROR_ASIENTO;
     const items = notas.map((n) => {
-      const afectaSaldo = n.saldoAplicado === true;
-      const aplicado = afectaSaldo ? Number(n.valorAplicadoCartera ?? 0) : 0;
+      const afectaSaldo = esEfectiva(n.estado);
+      const aplicado = afectaSaldo ? Number(n.total) : 0;
       if (n.tipo === TipoNota.CREDITO) {
         countNC++;
-        if (n.saldoAplicado) totalNCAplicado += aplicado;
+        if (afectaSaldo) totalNCAplicado += aplicado;
       } else {
         countND++;
-        if (n.saldoAplicado) totalNDAplicado += aplicado;
+        if (afectaSaldo) totalNDAplicado += aplicado;
       }
       if (n.estado === EstadoNota.DRAFT) countBorrador++;
       return {
@@ -694,7 +695,7 @@ export class FacturasVentasService {
       totalFactura: total,
       totalNCAplicado: round2(totalNCAplicado),
       totalNDAplicado: round2(totalNDAplicado),
-      netoExigible: round2(total - totalNCAplicado + totalNDAplicado),
+      netoExigible: round2(Math.max(0, total - totalNCAplicado + totalNDAplicado)),
       tieneNota: notas.length > 0,
       countNC,
       countND,
@@ -716,11 +717,11 @@ export class FacturasVentasService {
         .select('nota.facturaOriginalId', 'facturaId')
         .addSelect('COUNT(*)', 'total')
         .addSelect(
-          `SUM(CASE WHEN nota.tipo = '${TipoNota.CREDITO}' AND nota."saldoAplicado" = true THEN nota."valorAplicadoCartera" ELSE 0 END)`,
+          `SUM(CASE WHEN nota.tipo = '${TipoNota.CREDITO}' AND nota.estado IN ('${EstadoNota.ACCEPTED}', '${EstadoNota.ISSUED}', '${EstadoNota.ERROR_ASIENTO}') THEN nota.total ELSE 0 END)`,
           'aplicadas',
         )
         .addSelect(
-          `SUM(CASE WHEN nota.tipo = '${TipoNota.DEBITO}' AND nota."saldoAplicado" = true THEN nota."valorAplicadoCartera" ELSE 0 END)`,
+          `SUM(CASE WHEN nota.tipo = '${TipoNota.DEBITO}' AND nota.estado IN ('${EstadoNota.ACCEPTED}', '${EstadoNota.ISSUED}', '${EstadoNota.ERROR_ASIENTO}') THEN nota.total ELSE 0 END)`,
           'aplicadasND',
         )
         .addSelect(`SUM(CASE WHEN nota.tipo = '${TipoNota.CREDITO}' THEN 1 ELSE 0 END)`, 'countNC')
@@ -1811,7 +1812,7 @@ export class FacturasVentasService {
     if (!/^[1-9]\d*$/.test(nextNumber)) {
       throw new InternalServerErrorException('No fue posible reservar un número de comprobante');
     }
-    return nextNumber.padStart(8, '0');
+    return nextNumber;
   }
 
   async reintentarAsiento(id: string, userId: string): Promise<FacturasVenta> {

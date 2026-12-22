@@ -1354,7 +1354,7 @@ export class DocumentosSoportesService {
 
     private async generarNumeroDocumento(queryRunner: QueryRunner): Promise<string> {
         const numero = await nextSequentialNumber(queryRunner.manager, 'documento-soporte:DS');
-        return `DS-${numero.padStart(6, '0')}`;
+        return `DS-${numero}`;
     }
 
     /**

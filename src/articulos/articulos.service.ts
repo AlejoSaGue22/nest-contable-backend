@@ -298,7 +298,7 @@ export class ArticulosService {
   async generateCodigo(tipo: tipoCategoria): Promise<string> {
     const tipoArticulo = tipo === 'VENTA' ? 'V' : tipo === 'COSTO' ? 'C' : tipo === 'GASTO' ? 'G' : 'S';
     const numero = await nextSequentialNumber(this.articulosRepository.manager, 'articulo:codigo');
-    return `${tipoArticulo}-${numero.padStart(6, '0')}`;
+    return `${tipoArticulo}-${numero}`;
   }
 
 }

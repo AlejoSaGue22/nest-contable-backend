@@ -26,7 +26,7 @@ export class ActivosFijosService {
 
   private async generateNextCode(): Promise<string> {
     const numero = await nextSequentialNumber(this.dataSource.manager, 'activo-fijo:codigo');
-    return `AF-${numero.padStart(6, '0')}`;
+    return `AF-${numero}`;
   }
 
   async create(createDto: CreateActivoFijoDto): Promise<ActivoFijo> {
@@ -76,7 +76,7 @@ export class ActivosFijosService {
       });
     }
 
-    qb.orderBy('activo.codigo', 'ASC');
+    qb.orderBy('activo.createdAt', 'ASC');
 
     if (limitNum > 0) {
       qb.skip(skip).take(limitNum);

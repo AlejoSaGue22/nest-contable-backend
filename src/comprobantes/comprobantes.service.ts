@@ -110,8 +110,7 @@ export class ComprobantesService {
       let numero = '';
       if (tipo.numeracionAutomatica) {
         const consecutivo = await nextTipoComprobanteNumber(queryRunner.manager, tipo.id);
-        const consecutivoStr = consecutivo.padStart(4, '0');
-        numero = tipo.prefijo ? `${tipo.prefijo}-${consecutivoStr}` : consecutivoStr;
+        numero = tipo.prefijo ? `${tipo.prefijo}-${consecutivo}` : consecutivo;
       } else {
         // En caso de numeraciÃ³n manual, se podrÃ­a pasar en el DTO (ampliaciÃ³n futura)
         throw new BadRequestException('La numeracion manual no esta soportada en esta fase.');

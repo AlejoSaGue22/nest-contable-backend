@@ -18,8 +18,15 @@ import { MathUtil } from 'src/common/utils/math.util';
  *   Si el saldo es 0 (factura ya pagada), no se mueve cartera: la NC queda
  *   como saldo a favor documentado y el reembolso en efectivo es un evento
  *   aparte (fuera de alcance v1).
- * - NC con esReembolsoAbono: se devuelve un abono en efectivo →
- *   totalPagado −= totalNC y el saldo sube (espejo de anular-cobro).
+ * - NC con esReembolsoAbono: la NC reduce la factura en `totalNC` y a la vez
+ *   se reembolsa al cliente `reembolso = min(totalNC, totalPagado)` de su abono
+ *   previo. El efecto neto sobre el saldo pendiente es:
+ *     creditoNeto = totalNC − reembolso (>= 0)
+ *     aplicado = min(creditoNeto, saldo) → totalPagado += aplicado.
+ *   Ejemplos:
+ *     · Factura $450k pagada $450k (saldo $0) + NC $450k reembolso → saldo $0 (PAID).
+ *     · Factura $450k abonada $200k (saldo $250k) + NC $450k reembolso → saldo $0 (PAID).
+ *     · Factura $450k abonada $200k (saldo $250k) + NC $100k reembolso → saldo $250k.
  * - ND: el cliente debe más → totalPagado −= totalND y el saldo sube.
  *   Sin tope superior: una ND sobre factura pagada genera saldo a cobrar.
  *   `totalPagado` puede quedar negativo; es consistente con el invariante.
@@ -47,29 +54,25 @@ export class CarteraNotaService {
     }
 
     const totalNC = Number(nota.total);
-    let aplicado = 0;
+    const pagadoActual = Number(factura.totalPagado);
+    const saldoActual = Math.max(0, Number(factura.saldoPendiente));
+    const reembolso = nota.esReembolsoAbono
+      ? Math.min(totalNC, Math.max(0, pagadoActual))
+      : 0;
+    const creditoNeto = Math.max(0, MathUtil.sub(totalNC, reembolso));
+    const aplicado = Math.min(creditoNeto, saldoActual);
 
-    if (nota.esReembolsoAbono) {
-      // Devolución de abono en efectivo: baja lo pagado, sube el saldo.
-      aplicado = Math.min(totalNC, Number(factura.totalPagado));
-      const nuevoPagado = MathUtil.sub(Number(factura.totalPagado), aplicado);
+    if (aplicado > 0) {
+      const nuevoPagado = MathUtil.sum(pagadoActual, aplicado);
       await this.guardar(manager, factura, nuevoPagado);
       this.logger.log(
-        `Cartera: NC reembolso ${nota.numeroCompleto} devuelve $${aplicado} a ${factura.comprobante_completo}`,
+        `Cartera: NC ${nota.numeroCompleto} acredita $${aplicado} a ${factura.comprobante_completo}` +
+        (reembolso > 0 ? ` (reembolso abono: $${reembolso})` : ''),
       );
     } else {
-      const saldo = Number(factura.saldoPendiente);
-      if (saldo <= 0) {
-        this.logger.log(
-          `Cartera: ${factura.comprobante_completo} sin saldo (pagada); NC ${nota.numeroCompleto} no mueve cartera`,
-        );
-        return 0;
-      }
-      aplicado = Math.min(totalNC, saldo);
-      const nuevoPagado = MathUtil.sum(Number(factura.totalPagado), aplicado);
-      await this.guardar(manager, factura, nuevoPagado);
       this.logger.log(
-        `Cartera: NC ${nota.numeroCompleto} acredita $${aplicado} a ${factura.comprobante_completo}`,
+        `Cartera: NC ${nota.numeroCompleto} sobre ${factura.comprobante_completo} no reduce saldo adicional ` +
+        `(saldo: $${saldoActual}, reembolso: $${reembolso})`,
       );
     }
 
@@ -125,14 +128,16 @@ export class CarteraNotaService {
     const pagado = Number(factura.totalPagado);
     const nuevoPagado = nota.tipo === TipoNota.DEBITO
       ? MathUtil.sum(pagado, aplicado)
-      : nota.esReembolsoAbono
-        ? MathUtil.sum(pagado, aplicado)
-        : Math.max(0, MathUtil.sub(pagado, aplicado));
+      : Math.max(0, MathUtil.sub(pagado, aplicado));
     await this.guardar(manager, factura, nuevoPagado);
 
-    await manager.update(NotaAjuste, { id: nota.id }, { saldoAplicado: false });
+    await manager.update(
+      NotaAjuste,
+      { id: nota.id },
+      { saldoAplicado: false, valorAplicadoCartera: 0 },
+    );
     this.logger.log(
-      `Cartera: reversa de NC ${nota.numeroCompleto} por $${aplicado} en ${factura.comprobante_completo}`,
+      `Cartera: reversa de ${nota.tipo === TipoNota.DEBITO ? 'ND' : 'NC'} ${nota.numeroCompleto} por $${aplicado} en ${factura.comprobante_completo}`,
     );
     return aplicado;
   }

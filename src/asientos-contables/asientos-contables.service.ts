@@ -3126,8 +3126,7 @@ export class AsientosContablesService {
     // Generar el ComprobanteContable asociado
     const tipoCruce = await this.obtenerTipoComprobanteCruce(queryRunner.manager);
     const consecutivoActual = await nextTipoComprobanteNumber(queryRunner.manager, tipoCruce.id);
-    const consecutivoStr = consecutivoActual.padStart(4, '0');
-    const numeroComp = tipoCruce.prefijo ? `${tipoCruce.prefijo}-${consecutivoStr}` : consecutivoStr;
+    const numeroComp = tipoCruce.prefijo ? `${tipoCruce.prefijo}-${consecutivoActual}` : consecutivoActual;
 
     const comprobante = queryRunner.manager.create(ComprobanteContable, {
       tipoComprobanteId: tipoCruce.id,
