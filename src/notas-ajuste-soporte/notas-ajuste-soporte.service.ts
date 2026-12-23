@@ -295,7 +295,10 @@ export class NotasAjusteSoporteService {
 
   async findAll(filtros: any) {
     const { page = 1, limit = 10 } = filtros;
-    const skip = (page - 1) * limit;
+    const safePage = Math.max(1, Number(page) || 1);
+    const requestedLimit = Number(limit) || 10;
+    const safeLimit = [10, 25, 50, 100].includes(requestedLimit) ? requestedLimit : 10;
+    const skip = (safePage - 1) * safeLimit;
 
     const query = this.notaRepository.createQueryBuilder('nota')
       .leftJoinAndSelect('nota.proveedor', 'proveedor')
@@ -321,7 +324,7 @@ export class NotasAjusteSoporteService {
       });
     }
 
-    query.orderBy('nota.createdAt', 'DESC').skip(skip).take(limit);
+    query.orderBy('nota.createdAt', 'DESC').skip(skip).take(safeLimit);
 
     const [data, total] = await query.getManyAndCount();
 
@@ -645,11 +648,10 @@ export class NotasAjusteSoporteService {
     if (nota.tipo === TipoNotaCompra.DEBITO) {
       aplicado = monto;
       nuevoPagado = MathUtil.sub(pagado, aplicado);
-    } else if (nota.esReembolsoAbono) {
-      aplicado = Math.min(monto, pagado);
-      nuevoPagado = MathUtil.sub(pagado, aplicado);
     } else {
-      aplicado = Math.min(monto, Math.max(0, saldo));
+      const reembolso = nota.esReembolsoAbono ? Math.min(monto, Math.max(0, pagado)) : 0;
+      const creditoNeto = Math.max(0, MathUtil.sub(monto, reembolso));
+      aplicado = Math.min(creditoNeto, Math.max(0, saldo));
       nuevoPagado = MathUtil.sum(pagado, aplicado);
     }
 
@@ -692,7 +694,7 @@ export class NotasAjusteSoporteService {
 
     const aplicado = Number(nota.valorAplicadoCartera ?? 0);
     const pagado = Number(documento.totalPagado);
-    const nuevoPagado = (nota.tipo === TipoNotaCompra.DEBITO || nota.esReembolsoAbono)
+    const nuevoPagado = nota.tipo === TipoNotaCompra.DEBITO
       ? MathUtil.sum(pagado, aplicado)
       : Math.max(0, MathUtil.sub(pagado, aplicado));
 
@@ -805,6 +807,6 @@ export class NotasAjusteSoporteService {
 
   private async generateNotaNumber(manager: EntityManager, tipo: TipoNotaCompra): Promise<string> {
     const numero = await nextSequentialNumber(manager, `nota-soporte:${tipo}`);
-    return numero.padStart(8, '0');
+    return numero;
   }
 }

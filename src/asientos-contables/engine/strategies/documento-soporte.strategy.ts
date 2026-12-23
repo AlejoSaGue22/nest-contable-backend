@@ -3,6 +3,7 @@ import { QueryRunner, DataSource, In } from 'typeorm';
 import { IContabilizacionStrategy } from '../contabilizacion-strategy.interface';
 import { DefinicionAsientoDto, DefinicionDetalleAsientoDto } from '../../dto/definicion-asiento.dto';
 import { AsientosContablesService } from '../../asientos-contables.service';
+import { TipoAsiento } from '../../entities/asientos-contable.entity';
 import { DocumentoSoporte } from 'src/documentos-soportes/entities/documento-soporte.entity';
 import { Articulo } from 'src/articulos/entities/articulos.entity';
 import { CuentaContable } from 'src/cuentas/entities/cuenta.entity';
@@ -222,7 +223,7 @@ export class DocumentoSoporteStrategy implements IContabilizacionStrategy {
     const estaBalanceado = diferencia <= 0.01;
 
     return {
-      tipo: 'GASTO',
+      tipo: TipoAsiento.DOCUMENTO_SOPORTE,
       fecha: documento.fecha || new Date(),
       referencia: referenciaDoc,
       descripcion: `Asiento automático - Documento soporte ${referenciaDoc}`,

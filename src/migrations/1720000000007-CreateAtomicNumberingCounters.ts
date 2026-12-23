@@ -26,7 +26,7 @@ export class CreateAtomicNumberingCounters1720000000007 implements MigrationInte
       {
         series: 'asientos_contables.numero',
         sql: `SELECT "numero", ARRAY_AGG("id"::text) AS "ids" FROM "asientos_contables"
-              WHERE "numero" IS NOT NULL AND "numero" <> ''
+              WHERE "numero" IS NOT NULL AND "numero"::text <> ''
               GROUP BY "numero" HAVING COUNT(*) > 1 LIMIT 10`,
       },
       {
@@ -95,7 +95,7 @@ export class CreateAtomicNumberingCounters1720000000007 implements MigrationInte
        ON CONFLICT ("clave") DO NOTHING`,
       `INSERT INTO "secuencias_numeracion" ("clave", "ultimoNumero")
        SELECT 'asiento', COALESCE(MAX("numero"::bigint), 0)
-       FROM "asientos_contables" WHERE "numero" ~ '^[0-9]+$'
+       FROM "asientos_contables" WHERE "numero"::text ~ '^[0-9]+$'
        ON CONFLICT ("clave") DO NOTHING`,
       `INSERT INTO "secuencias_numeracion" ("clave", "ultimoNumero")
        SELECT 'nota-venta:credito', COALESCE(MAX("numero"::bigint), 0)
@@ -186,7 +186,7 @@ export class CreateAtomicNumberingCounters1720000000007 implements MigrationInte
       `CREATE UNIQUE INDEX IF NOT EXISTS "UQ_pagos_numero_generado"
        ON "pagos" ("numero") WHERE "numero" ~ '^(RC|CE|COB|PAG)-[0-9]+$'`,
       `CREATE UNIQUE INDEX IF NOT EXISTS "UQ_asientos_contables_numero_generado"
-       ON "asientos_contables" ("numero") WHERE "numero" IS NOT NULL AND "numero" <> ''`,
+       ON "asientos_contables" ("numero") WHERE "numero" IS NOT NULL`,
       `CREATE UNIQUE INDEX IF NOT EXISTS "UQ_notas_ajuste_prefijo_numero"
        ON "notas_ajuste" ("prefijo", "numero") WHERE "prefijo" IS NOT NULL AND "prefijo" <> '' AND "numero" IS NOT NULL AND "numero" <> ''`,
       `CREATE UNIQUE INDEX IF NOT EXISTS "UQ_notas_ajuste_compras_prefijo_numero"

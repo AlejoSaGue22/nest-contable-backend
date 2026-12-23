@@ -58,9 +58,9 @@ export class ProveedoresService {
     }
 
     async findAll(paginationDto: PaginatioDto) {
-        const page = paginationDto.offset || 1;
-        const limit = paginationDto.limit || 10;
-        const offset = (page - 1) * limit;
+        const offset = Math.max(0, Number(paginationDto.offset) || 0);
+        const requestedLimit = Number(paginationDto.limit) || 10;
+        const limit = [10, 25, 50, 100, 1000].includes(requestedLimit) ? requestedLimit : 10;
         const { search } = paginationDto;
 
         const qb = this.proveedorRepository

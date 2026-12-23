@@ -50,6 +50,9 @@ import { FinanciadorasModule } from './financiadoras/financiadoras.module';
 
 @Module({
   imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+    }),
     TypeOrmModule.forRoot({
       type: 'postgres',
       ...(process.env.DATABASE_URL
@@ -71,9 +74,6 @@ import { FinanciadorasModule } from './financiadoras/financiadoras.module';
         limit: Number(process.env.THROTTLE_LIMIT) || 100,
       },
     ]),
-    ConfigModule.forRoot({
-      isGlobal: true,
-    }),
     ClientesModule,
     UsersModule,
     AuthModule,

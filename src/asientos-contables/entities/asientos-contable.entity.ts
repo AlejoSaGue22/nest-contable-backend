@@ -6,8 +6,10 @@ import { AsientoDetalle } from "./asientos-detalles.entity";
 export enum TipoAsiento {
   FACTURA_VENTA = 'FACTURA_VENTA',
   GASTO = 'GASTO',
+  DOCUMENTO_SOPORTE = 'DOCUMENTO_SOPORTE',
   ANULACION_FACTURA_VENTA = 'ANULACION_FACTURA_VENTA',
   ANULACION_FACTURA_COMPRA = 'ANULACION_FACTURA_COMPRA',
+  ANULACION_DOCUMENTO_SOPORTE = 'ANULACION_DOCUMENTO_SOPORTE',
   COBRO = 'COBRO',
   PAGO_PROVEEDOR = 'PAGO_PROVEEDOR',
   ANULACION_COBRO = 'ANULACION_COBRO',
@@ -44,7 +46,7 @@ export class AsientoContable {
   empresaId: string;
 
   @Column()
-  numero: string;
+  numero: number;
 
   @Column({ type: 'date' })
   fecha: Date;

@@ -35,11 +35,11 @@ export class AuthService {
       throw new BadRequestException('Usuario inactivo');
     }
 
-    // const isPasswordValid = await bcryptjs.compare(password, user.password);
+    const isPasswordValid = await bcryptjs.compare(password, user.password);
 
-    // if (!isPasswordValid) {
-    //   throw new BadRequestException('Credenciales incorrectas');
-    // }
+    if (!isPasswordValid) {
+      throw new BadRequestException('Credenciales incorrectas');
+    }
 
     return user;
   }
@@ -60,7 +60,6 @@ export class AuthService {
         fullName: user.fullName,
         role: user.role.name as SystemRole,
         permissions: user.role.permissions.map(p => p.name),
-        // Aditivo: expone empresa actual sin exigirla (tokens viejos siguen válidos).
         empresaId: (user as any).empresaId ?? null,
       };
 

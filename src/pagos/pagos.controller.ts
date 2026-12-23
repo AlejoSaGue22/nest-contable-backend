@@ -75,6 +75,10 @@ export class PagosController {
     @Query('clienteId') clienteId?: string,
     @Query('paymentStatus') paymentStatus?: PaymentStatus,
     @Query('soloVencidas') soloVencidas?: string,
+    @Query('facturaNumero') facturaNumero?: string,
+    @Query('terceroNombre') terceroNombre?: string,
+    @Query('fechaInicio') fechaInicio?: string,
+    @Query('fechaFin') fechaFin?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ): Promise<PagoResponseDto<any>> {
@@ -82,8 +86,12 @@ export class PagosController {
       clienteId,
       paymentStatus,
       soloVencidas: soloVencidas === 'true',
+      facturaNumero,
+      terceroNombre,
+      fechaInicio,
+      fechaFin,
       page: page ? parseInt(page) : 1,
-      limit: limit ? parseInt(limit) : 1,
+      limit: limit ? parseInt(limit) : 10,
     });
     return toPagoResponse(data, 'Cuentas por cobrar obtenidas exitosamente');
   }
@@ -165,6 +173,10 @@ export class PagosController {
     @Query('proveedorId') proveedorId?: string,
     @Query('paymentStatus') paymentStatus?: PaymentStatus,
     @Query('soloVencidas') soloVencidas?: string,
+    @Query('facturaNumero') facturaNumero?: string,
+    @Query('terceroNombre') terceroNombre?: string,
+    @Query('fechaInicio') fechaInicio?: string,
+    @Query('fechaFin') fechaFin?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ): Promise<PagoResponseDto<any>> {
@@ -172,6 +184,10 @@ export class PagosController {
       proveedorId,
       paymentStatus,
       soloVencidas: soloVencidas === 'true',
+      facturaNumero,
+      terceroNombre,
+      fechaInicio,
+      fechaFin,
       page: page ? parseInt(page) : 1,
       limit: limit ? parseInt(limit) : 10,
     });
@@ -352,7 +368,9 @@ export class PagosController {
     @Query('medioPago') medioPago?: MedioPago,
     @Query('clienteId') clienteId?: string,
     @Query('proveedorId') proveedorId?: string,
-    @Query('busqueda') busqueda?: string,
+    @Query('numeroComprobante') numeroComprobante?: string,
+    @Query('numeroFactura') numeroFactura?: string,
+    @Query('terceroNombre') terceroNombre?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ): Promise<PagoResponseDto<any>> {
@@ -363,7 +381,9 @@ export class PagosController {
       medioPago,
       clienteId,
       proveedorId,
-      busqueda,
+      numeroComprobante,
+      numeroFactura,
+      terceroNombre,
       page: page ? parseInt(page) : 1,
       limit: limit ? parseInt(limit) : 20,
     });

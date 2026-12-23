@@ -26,7 +26,7 @@ export class ActivosFijosService {
 
   private async generateNextCode(): Promise<string> {
     const numero = await nextSequentialNumber(this.dataSource.manager, 'activo-fijo:codigo');
-    return `AF-${numero.padStart(6, '0')}`;
+    return `AF-${numero}`;
   }
 
   async create(createDto: CreateActivoFijoDto): Promise<ActivoFijo> {
@@ -56,7 +56,8 @@ export class ActivosFijosService {
   async findAll(query: any = {}): Promise<{ items: ActivoFijo[], meta: any }> {
     const { page = 1, limit = 10, estado, tipo, busqueda } = query;
     const pageNum = Number(page) || 1;
-    const limitNum = Number(limit) || 10;
+    const requestedLimit = Number(limit) || 10;
+    const limitNum = [10, 25, 50, 100].includes(requestedLimit) ? requestedLimit : 10;
     const skip = (pageNum - 1) * limitNum;
 
     const qb = this.activoRepository.createQueryBuilder('activo');
@@ -75,7 +76,7 @@ export class ActivosFijosService {
       });
     }
 
-    qb.orderBy('activo.codigo', 'ASC');
+    qb.orderBy('activo.createdAt', 'ASC');
 
     if (limitNum > 0) {
       qb.skip(skip).take(limitNum);

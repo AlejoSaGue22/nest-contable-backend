@@ -25,6 +25,8 @@ import { MathUtil } from 'src/common/utils/math.util';
 import { AsientoContable, TipoAsiento } from 'src/asientos-contables/entities/asientos-contable.entity';
 import { Anticipo } from './entities/anticipo.entity';
 import { AnticipoAplicacion, AplicacionEstado } from './entities/anticipo-aplicacion.entity';
+import { NotaAjuste } from 'src/notas-ajuste/entities/notas-ajuste.entity';
+import { EstadoNota, TipoNota } from 'src/notas-ajuste/enums/notas-ajuste.enum';
 import { nextSequentialNumber } from 'src/common/utils/numbering.util';
 
 @Injectable()
@@ -693,12 +695,15 @@ export class PagosService {
     medioPago?: MedioPago;
     clienteId?: string;
     proveedorId?: string;
-    busqueda?: string;
+    numeroComprobante?: string;
+    numeroFactura?: string;
+    terceroNombre?: string;
     page?: number;
     limit?: number;
   }) {
-    const page = filtros.page || 1;
-    const limit = filtros.limit || 20;
+    const page = Math.max(1, Number(filtros.page) || 1);
+    const requestedLimit = Number(filtros.limit) || 10;
+    const limit = [10, 25, 50, 100].includes(requestedLimit) ? requestedLimit : 10;
     const skip = (page - 1) * limit;
 
     const qb = this.pagoRepository
@@ -751,20 +756,23 @@ export class PagosService {
       qb.andWhere('(fc.proveedorId = :proveedorId OR p.proveedorId = :proveedorId)', { proveedorId: filtros.proveedorId });
     }
 
-    if (filtros.busqueda) {
+    if (filtros.numeroComprobante) {
+      qb.andWhere('LOWER(COALESCE(p.numero, \'\')) LIKE LOWER(:numeroComprobante)', {
+        numeroComprobante: `%${filtros.numeroComprobante.trim()}%`,
+      });
+    }
+
+    if (filtros.numeroFactura) {
       qb.andWhere(
-        '(LOWER(COALESCE(client.razonSocial, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(client.nombre, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(p_cliente.razonSocial, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(p_cliente.nombre, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(proveedor.razonSocial, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(proveedor.nombre, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(p_proveedor.razonSocial, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(p_proveedor.nombre, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(fv.comprobante_completo, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(fc.numero, \'\')) LIKE :b ' +
-        'OR LOWER(COALESCE(p.referencia, \'\')) LIKE :b)',
-        { b: `%${filtros.busqueda.toLowerCase()}%` },
+        '(LOWER(COALESCE(fv.comprobante_completo, \'\')) LIKE LOWER(:numeroFactura) OR LOWER(COALESCE(fc.numero, \'\')) LIKE LOWER(:numeroFactura))',
+        { numeroFactura: `%${filtros.numeroFactura.trim()}%` },
+      );
+    }
+
+    if (filtros.terceroNombre) {
+      qb.andWhere(
+        '(LOWER(COALESCE(client.razonSocial, \'\')) LIKE LOWER(:terceroNombre) OR LOWER(COALESCE(client.nombre, \'\')) LIKE LOWER(:terceroNombre) OR LOWER(COALESCE(client.apellido, \'\')) LIKE LOWER(:terceroNombre) OR LOWER(COALESCE(proveedor.razonSocial, \'\')) LIKE LOWER(:terceroNombre) OR LOWER(COALESCE(proveedor.nombre, \'\')) LIKE LOWER(:terceroNombre) OR LOWER(COALESCE(proveedor.apellido, \'\')) LIKE LOWER(:terceroNombre))',
+        { terceroNombre: `%${filtros.terceroNombre.trim()}%` },
       );
     }
 
@@ -1201,7 +1209,7 @@ export class PagosService {
     const prefijo = esIngreso ? 'RC' : 'CE';
 
     const correlativo = await nextSequentialNumber(queryRunner.manager, `pago:${prefijo}`);
-    return `${prefijo}-${correlativo.padStart(4, '0')}`;
+    return `${prefijo}-${correlativo}`;
   }
 
   // ═══════════════════════════════════════════════════════════════
@@ -1253,10 +1261,7 @@ export class PagosService {
       .getMany();
   }
 
-  async registrarCobroMultiple(
-    dto: RegistrarPagoMultipleDto,
-    userId: string,
-  ): Promise<{ pago: Pago; detalles: PagoFacturaDetalle[] }> {
+  async registrarCobroMultiple(dto: RegistrarPagoMultipleDto, userId: string): Promise<{ pago: Pago; detalles: PagoFacturaDetalle[] }> {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -1887,32 +1892,67 @@ export class PagosService {
       // 6. Liberar facturas asociadas y reversar sus saldos
       if (pago.tipo === TipoPago.COBRO) {
         // Cobros (Facturas de venta)
+        const revertirCobroFacturaVenta = async (facturaVentaId: string, montoAbono: number) => {
+          const fv = await queryRunner.manager.findOne(FacturasVenta, {
+            where: { id: facturaVentaId },
+          });
+          if (!fv) return;
+
+          let nuevoPagado = Math.max(0, MathUtil.sub(Number(fv.totalPagado), montoAbono));
+          let nuevoSaldo = Math.max(0, MathUtil.sub(Number(fv.total), nuevoPagado));
+
+          // Si la factura tiene NC efectivas con crédito aún no aplicado a cartera
+          // (por ejemplo, factura que ya estaba pagada cuando se emitió la NC),
+          // absorber el saldo liberado para evitar que quede pendiente/vencida.
+          if (nuevoSaldo > 0) {
+            const notasCredito = await queryRunner.manager.find(NotaAjuste, {
+              where: {
+                facturaOriginalId: fv.id,
+                tipo: TipoNota.CREDITO,
+                estado: In([EstadoNota.ACCEPTED, EstadoNota.ISSUED, EstadoNota.ERROR_ASIENTO]),
+              },
+              order: { createdAt: 'ASC' },
+            });
+
+            for (const nc of notasCredito) {
+              if (nuevoSaldo <= 0) break;
+              const yaAplicado = nc.saldoAplicado ? Number(nc.valorAplicadoCartera ?? 0) : 0;
+              const disponibleNC = Math.max(0, MathUtil.sub(Number(nc.total), yaAplicado));
+              if (disponibleNC <= 0) continue;
+
+              const absorber = Math.min(disponibleNC, nuevoSaldo);
+              nuevoPagado = MathUtil.sum(nuevoPagado, absorber);
+              nuevoSaldo = Math.max(0, MathUtil.sub(Number(fv.total), nuevoPagado));
+
+              await queryRunner.manager.update(
+                NotaAjuste,
+                { id: nc.id },
+                {
+                  saldoAplicado: true,
+                  valorAplicadoCartera: MathUtil.sum(yaAplicado, absorber),
+                },
+              );
+            }
+          }
+
+          fv.totalPagado = nuevoPagado;
+          fv.saldoPendiente = nuevoSaldo;
+          fv.paymentStatus = nuevoSaldo === 0
+            ? PaymentStatus.PAID
+            : nuevoPagado > 0
+              ? PaymentStatus.PARTIAL
+              : PaymentStatus.PENDING;
+          await queryRunner.manager.save(FacturasVenta, fv);
+        };
+
         if (pago.facturasDetalles && pago.facturasDetalles.length > 0) {
           for (const det of pago.facturasDetalles) {
             if (det.facturaVentaId) {
-              const fv = await queryRunner.manager.findOne(FacturasVenta, {
-                where: { id: det.facturaVentaId },
-              });
-              if (fv) {
-                const montoAbono = Number(det.monto);
-                fv.totalPagado = MathUtil.sub(fv.totalPagado, montoAbono);
-                fv.saldoPendiente = MathUtil.sum(fv.saldoPendiente, montoAbono);
-                fv.paymentStatus = fv.totalPagado === 0 ? PaymentStatus.PENDING : PaymentStatus.PARTIAL;
-                await queryRunner.manager.save(FacturasVenta, fv);
-              }
+              await revertirCobroFacturaVenta(det.facturaVentaId, Number(det.monto));
             }
           }
         } else if (pago.facturaVentaId) {
-          const fv = await queryRunner.manager.findOne(FacturasVenta, {
-            where: { id: pago.facturaVentaId },
-          });
-          if (fv) {
-            const montoAbono = Number(pago.monto);
-            fv.totalPagado = MathUtil.sub(fv.totalPagado, montoAbono);
-            fv.saldoPendiente = MathUtil.sum(fv.saldoPendiente, montoAbono);
-            fv.paymentStatus = fv.totalPagado === 0 ? PaymentStatus.PENDING : PaymentStatus.PARTIAL;
-            await queryRunner.manager.save(FacturasVenta, fv);
-          }
+          await revertirCobroFacturaVenta(pago.facturaVentaId, Number(pago.monto));
         }
       } else if (pago.tipo === TipoPago.PAGO) {
         // Pagos (Facturas de compra)

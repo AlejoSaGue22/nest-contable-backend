@@ -1,4 +1,4 @@
-import { IsArray, IsBoolean, IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, ValidateNested, Min, IsDateString } from "class-validator";
+import { IsArray, IsBoolean, IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, ValidateIf, ValidateNested, Min, IsDateString, Matches } from "class-validator";
 import { CreateItemsFacturasVentaDto } from "./create-items-facturas-venta.dto";
 import { Type } from "class-transformer";
 import { FormaPago, TipoFactura } from "../enums/factura-venta.enum";
@@ -10,8 +10,9 @@ export class AbonoInicialFacturaDto {
     @Min(0.01, { message: 'El abono debe ser mayor que cero' })
     monto: number;
 
-    @IsDateString()
-    @IsOptional()
+    @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'fecha del abono debe tener el formato YYYY-MM-DD' })
+    @IsDateString({}, { message: 'fecha del abono no es válida' })
+    @ValidateIf((_, value) => value !== undefined && value !== null && value !== '')
     fecha?: string;
 
     @IsEnum(MedioPago)
@@ -49,6 +50,8 @@ export class CreateFacturasVentaDto {
     canalVenta: number;
 
     @IsString()
+    @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'fecha debe tener el formato YYYY-MM-DD' })
+    @IsDateString({}, { message: 'fecha no es una fecha válida' })
     @IsNotEmpty()
     fecha: string;
 
@@ -77,7 +80,9 @@ export class CreateFacturasVentaDto {
     cuentaBancariaId?: string;
 
     @IsString()
-    @IsOptional()
+    @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'fechaVencimiento debe tener el formato YYYY-MM-DD' })
+    @IsDateString({}, { message: 'fechaVencimiento no es una fecha válida' })
+    @ValidateIf((_, value) => value !== undefined && value !== null && value !== '')
     fechaVencimiento?: string;
 
     @IsArray()

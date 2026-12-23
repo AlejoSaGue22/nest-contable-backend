@@ -221,8 +221,9 @@ export class NominaService implements OnModuleInit {
   }
 
   async findAllEmpleados(paginationDto: GetEmpleadosFilterDto) {
-    const page = paginationDto.offset || 1;
-    const limit = paginationDto.limit || 10;
+    const page = Math.max(1, Number(paginationDto.offset) || 1);
+    const requestedLimit = Number(paginationDto.limit) || 10;
+    const limit = [10, 25, 50, 100, 1000].includes(requestedLimit) ? requestedLimit : 10;
     const skip = (page - 1) * limit;
 
     const queryBuilder = this.empleadoRepo.createQueryBuilder('empleado');
@@ -372,8 +373,9 @@ export class NominaService implements OnModuleInit {
   }
 
   async findAllPeriodos(paginationDto: GetPeriodosFilterDto) {
-    const page = paginationDto.offset || 1;
-    const limit = paginationDto.limit || 10;
+    const page = Math.max(1, Number(paginationDto.offset) || 1);
+    const requestedLimit = Number(paginationDto.limit) || 10;
+    const limit = [10, 25, 50, 100, 1000].includes(requestedLimit) ? requestedLimit : 10;
     const skip = (page - 1) * limit;
 
     const queryBuilder = this.periodoRepo.createQueryBuilder('periodo');

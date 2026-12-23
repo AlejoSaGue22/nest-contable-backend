@@ -118,6 +118,10 @@ export class DocumentosSoportesService {
                         throw new NotFoundException(`Artículo ${itemDto.articuloId} no encontrado`);
                     }
 
+                    if (!articulo.isActive) {
+                        throw new BadRequestException(`El artículo ${articulo.nombre} no está activo`);
+                    }
+
                     if (!articulo.categoriaArticulo?.cuentaPrincipal) {
                         throw new BadRequestException(`El artículo ${articulo.nombre} no tiene cuenta contable principal asignada en su categoría`);
                     }
@@ -352,7 +356,10 @@ export class DocumentosSoportesService {
     async findAll(options: DocumentoSoporteFilterDto): Promise<{ data: DocumentoSoporte[], meta: any }> {
         try {
             const { page = 1, limit = 10, ...where } = options;
-            const skip = (page < 1 ? 0 : (page - 1)) * limit;
+            const safePage = Math.max(1, Number(page) || 1);
+            const requestedLimit = Number(limit) || 10;
+            const safeLimit = [10, 25, 50, 100].includes(requestedLimit) ? requestedLimit : 10;
+            const skip = (safePage - 1) * safeLimit;
 
             const queryBuilder = this.documentoRepository
                 .createQueryBuilder('documento')
@@ -399,7 +406,7 @@ export class DocumentosSoportesService {
             queryBuilder
                 .orderBy('documento.createdAt', 'DESC')
                 .skip(skip)
-                .take(limit);
+                .take(safeLimit);
 
             const [data, total] = await queryBuilder.getManyAndCount();
 
@@ -905,7 +912,7 @@ export class DocumentosSoportesService {
             await queryRunner.manager.update(
                 DocumentoSoporte,
                 { id },
-                { estado: DocumentoSoporteEstado.ANULADO, paymentStatus: PaymentStatus.CANCELLED },
+                { estado: DocumentoSoporteEstado.ANULADO, paymentStatus: PaymentStatus.CANCELLED, asientoError: null },
             );
 
             await queryRunner.commitTransaction();
@@ -913,7 +920,7 @@ export class DocumentosSoportesService {
             const documentoAnulado = await this.findOne(id);
 
             try {
-                await this.asientosContablesService.generarAsientoAnulacionFacturaCompra(documentoAnulado, userId);
+                await this.asientosContablesService.generarAsientoAnulacionDocumentoSoporte(documentoAnulado, userId);
                 this.logger.log(`Asiento de anulación generado para documento soporte ${documentoAnulado.numero}`);
 
                 if (aplicaciones.length > 0) {
@@ -1347,7 +1354,7 @@ export class DocumentosSoportesService {
 
     private async generarNumeroDocumento(queryRunner: QueryRunner): Promise<string> {
         const numero = await nextSequentialNumber(queryRunner.manager, 'documento-soporte:DS');
-        return `DS-${numero.padStart(6, '0')}`;
+        return `DS-${numero}`;
     }
 
     /**

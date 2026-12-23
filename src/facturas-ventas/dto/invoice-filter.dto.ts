@@ -30,6 +30,14 @@ export class InvoiceFilterDto {
 
   @IsOptional()
   @IsString()
+  formaPago?: string;
+
+  @IsOptional()
+  @IsString()
+  financiadoraId?: string;
+
+  @IsOptional()
+  @IsString()
   search?: string;
 
   @IsOptional()

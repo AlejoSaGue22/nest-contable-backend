@@ -36,6 +36,28 @@ export class CxcService {
           excluidos: [InvoiceStatus.CANCELLED, InvoiceStatus.DRAFT],
         });
 
+      if (filtros?.facturaNumero) {
+        queryBuilder.andWhere(
+          '(LOWER(f.comprobante_completo) LIKE LOWER(:facturaNumero) OR LOWER(f.comprobante) LIKE LOWER(:facturaNumero))',
+          { facturaNumero: `%${filtros.facturaNumero.trim()}%` },
+        );
+      }
+
+      if (filtros?.terceroNombre) {
+        queryBuilder.andWhere(
+          '(LOWER(COALESCE(client.razonSocial, \'\')) LIKE LOWER(:terceroNombre) OR LOWER(COALESCE(client.nombre, \'\')) LIKE LOWER(:terceroNombre) OR LOWER(COALESCE(client.apellido, \'\')) LIKE LOWER(:terceroNombre))',
+          { terceroNombre: `%${filtros.terceroNombre.trim()}%` },
+        );
+      }
+
+      if (filtros?.fechaInicio) {
+        queryBuilder.andWhere('f.fecha >= :fechaInicio', { fechaInicio: filtros.fechaInicio });
+      }
+
+      if (filtros?.fechaFin) {
+        queryBuilder.andWhere('f.fecha <= :fechaFin', { fechaFin: filtros.fechaFin });
+      }
+
       if (filtros?.clienteId) {
         queryBuilder.andWhere('f.clientId = :clienteId', { clienteId: filtros.clienteId });
       }
@@ -50,8 +72,9 @@ export class CxcService {
 
       queryBuilder.orderBy('f.fechaVencimiento', 'ASC');
 
-      const page = filtros?.page || 1;
-      const limit = filtros?.limit || 10;
+      const page = Math.max(1, Number(filtros?.page) || 1);
+      const requestedLimit = Number(filtros?.limit) || 10;
+      const limit = [10, 25, 50, 100].includes(requestedLimit) ? requestedLimit : 10;
       const skip = (page - 1) * limit;
 
       const [facturas, total] = await queryBuilder

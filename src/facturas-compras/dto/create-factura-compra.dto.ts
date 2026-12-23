@@ -1,4 +1,4 @@
-import { IsArray, IsBoolean, IsDateString, IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, ValidateNested } from "class-validator";
+import { IsArray, IsBoolean, IsDateString, IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, ValidateIf, ValidateNested, Matches } from "class-validator";
 import { CreateFacturaCompraItemDto } from "./create-items-factura-compra.dto";
 import { FormaPago } from "src/facturas-ventas/enums/factura-venta.enum";
 import { Type } from "class-transformer";
@@ -11,6 +11,8 @@ export class CreateFacturaCompraDto {
     proveedorId: string;
 
     @IsString()
+    @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'fecha debe tener el formato YYYY-MM-DD' })
+    @IsDateString({}, { message: 'fecha no es una fecha válida' })
     @IsNotEmpty()
     fecha: string;
 
@@ -23,7 +25,9 @@ export class CreateFacturaCompraDto {
     numeroFacturaProveedor: string;
 
     @IsString()
-    @IsOptional()
+    @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'fechaVencimiento debe tener el formato YYYY-MM-DD' })
+    @IsDateString({}, { message: 'fechaVencimiento no es una fecha válida' })
+    @ValidateIf((_, value) => value !== undefined && value !== null && value !== '')
     fechaVencimiento?: string;
 
     @IsEnum(FormaPago)

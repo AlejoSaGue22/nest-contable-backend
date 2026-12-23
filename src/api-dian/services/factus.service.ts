@@ -866,6 +866,22 @@ export class FactusService {
     }
 
     /**
+     * Calcula el dígito de verificación (DV) DIAN módulo 11 para NIT/identificación numérica.
+     */
+    private calcularDvDian(identificacion: string): string | null {
+        const clean = String(identificacion || '').replace(/\D/g, '');
+        if (!clean || clean.length > 15) return null;
+        const pesos = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71];
+        let suma = 0;
+        for (let i = 0; i < clean.length; i++) {
+            const digito = Number(clean[clean.length - 1 - i]);
+            suma += digito * pesos[i];
+        }
+        const residuo = suma % 11;
+        return String(residuo > 1 ? 11 - residuo : residuo);
+    }
+
+    /**
      * Construir el objeto provider del DSE desde el proveedor local.
      * dv es opcional (la API lo calcula); municipality_code se omite si no hay código V2.
      */
@@ -889,15 +905,31 @@ export class FactusService {
             docCode = '31';
         }
 
+        const identification = String(proveedor.identificacion).trim();
+        const dvCalculado = docCode === '31' ? this.calcularDvDian(identification) : null;
+        const dvProveedor = proveedor.dv != null ? String(proveedor.dv).trim() : '';
+
         const provider: FactusV2SupportProvider = {
             identification_document_code: docCode,
-            identification: String(proveedor.identificacion),
-            dv: proveedor.dv || null,
+            identification,
             legal_organization_code: esPersonaNatural ? '2' : '1',
             names: nombreProveedor,
             address: proveedor.direccion,
             country_code: 'CO',
         };
+
+        if (docCode === '31') {
+            if (dvCalculado) {
+                if (dvProveedor && dvProveedor !== dvCalculado) {
+                    this.logger.warn(
+                        `DV inconsistente en proveedor ${identification}: registrado="${dvProveedor}", calculado DIAN="${dvCalculado}". Se enviará el DV calculado.`,
+                    );
+                }
+                provider.dv = dvCalculado;
+            } else if (dvProveedor) {
+                provider.dv = dvProveedor;
+            }
+        }
 
         if (proveedor.razonSocial) {
             provider.trade_name = nombreProveedor;
@@ -934,7 +966,7 @@ export class FactusService {
         return [detail];
     }
 
-    private async construirItemsSoporte(items: any[], generationMode: string, startDate?: string | null): Promise<FactusV2SupportItem[]> {
+    private async construirItemsSoporte(items: any[], generationMode: string, startDate?: Date | string | null): Promise<FactusV2SupportItem[]> {
         return Promise.all(
             (items || []).map(async (item) => {
                 const tasaIva = Number(item.porcentajeIva ?? item.iva) || 0;
@@ -957,10 +989,11 @@ export class FactusService {
                     ],
                 };
                 if (String(generationMode) === '2') {
-                    if (!startDate) {
+                    const normalizedStartDate = this.toDateOnly(startDate);
+                    if (!normalizedStartDate) {
                         throw new BadRequestException('El modo acumulado semanal (generation_mode=2) requiere fecha de adquisición (start_date)');
                     }
-                    soporteItem.period = { generation_mode: '2', start_date: startDate };
+                    soporteItem.period = { generation_mode: '2', start_date: normalizedStartDate };
                 }
                 return soporteItem;
             }),
